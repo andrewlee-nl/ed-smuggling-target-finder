@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ED Smuggling Target Finder</title>
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+
+    <!-- Header -->
+    <header class="app-header">
+      <div class="header-top">
+        <div class="brand">
+          <span class="brand-badge">ED</span>
+          <div>
+            <h1 class="brand-title">
+              <span class="accent" data-i18n="appTitleAccent">SMUGGLING TARGET</span>
+              <span data-i18n="appTitleRest">FINDER</span>
+            </h1>
+            <p class="brand-sub" data-i18n="appSubtitle">항성계 내 정거장 소유권 · 팩션 상태 · 파워플레이 복합 검색</p>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <button id="presetCriminalBtn" type="button" class="btn-preset primary" data-i18n="presetCriminalCombo">
+            프리셋: Criminal + Non-Criminal 스타포트
+          </button>
+          <button id="presetWarBoomBtn" type="button" class="btn-preset" data-i18n="presetWarBoom">
+            프리셋: War / Boom 성계
+          </button>
+          <button id="resetBtn" type="button" class="btn-preset" data-i18n="btnReset">초기화</button>
+
+          <!-- KOR / ENG Switcher -->
+          <div class="seg-group" aria-label="Language">
+            <button id="langKoBtn" type="button" class="seg-btn active">KOR</button>
+            <button id="langEnBtn" type="button" class="seg-btn">ENG</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Single Tab Bar -->
+      <div class="tab-bar">
+        <button type="button" class="tab-active" data-i18n="tabMain">SYSTEMS (CROSS-STATION)</button>
+        <div class="dump-meta">
+          <span id="dumpDot" class="status-dot"></span>
+          <span id="dumpMetaText" class="tabular-nums">Spansh Daily Dump</span>
+        </div>
+      </div>
+
+      <!-- Always-Excluded Types Strip -->
+      <div class="exclusion-bar">
+        <div class="exclusion-items">
+          <strong style="color:var(--text)" data-i18n="excludedTitle">기본 제외 항목:</strong>
+          <span class="exclusion-tag">Odyssey Settlement</span>
+          <span class="exclusion-tag">Installation</span>
+          <span class="exclusion-tag">Drake-Class Carrier</span>
+          <span class="exclusion-tag">Space / Planetary Construction Depot</span>
+        </div>
+      </div>
+
+      <!-- Local Sample Notice (only shown if index.json is absent) -->
+      <div id="sampleNotice" class="notice-banner" data-i18n="sampleNotice"></div>
+    </header>
+
+    <!-- Loading Indicator -->
+    <div id="loadingBar" class="loading-bar">
+      <div class="spinner"></div>
+      <span id="loadingText">Loading...</span>
+    </div>
+
+    <!-- Search Form Panel -->
+    <section class="form-panel">
+      <div class="form-body">
+
+        <!-- BLOCK 1: Reference System, Max Radius, Planetary Toggle, Data Age -->
+        <div class="grid-2">
+          <div class="field">
+            <label for="refSystem" class="field-label" data-i18n="labelRefSystem">Near star system (기준 항성계)</label>
+            <input id="refSystem" type="text" autocomplete="off" class="input-text" />
+            <div id="refSuggestions" class="autocomplete-box"></div>
+            <div id="refWarn" style="display:none;font-size:12px;color:var(--warning);"></div>
+          </div>
+
+          <div class="field">
+            <div class="field-label-row">
+              <label for="maxRadiusInput" class="field-label" data-i18n="labelMaxRadius">Max distance (최대 1,000 ly)</label>
+              <span id="radiusLabel" class="mono tabular-nums" style="font-size:12px;font-weight:700;color:var(--blue-soft);">250 ly</span>
+            </div>
+            <div class="radius-row">
+              <input id="maxRadiusRange" type="range" min="10" max="1000" step="10" value="250" class="radius-slider" />
+              <div style="display:flex;align-items:center;gap:4px;">
+                <input id="maxRadiusInput" type="number" min="1" max="1000" value="250" class="input-text mono tabular-nums radius-number" />
+                <span style="font-size:12px;color:var(--muted);">ly</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="inline-box">
+            <div>
+              <div class="inline-box-title" data-i18n="planetaryTitle">Horizons 행성 포트 포함</div>
+              <div class="inline-box-sub" data-i18n="planetarySub">Odyssey 지상 정착지는 항상 제외됨</div>
+            </div>
+            <button id="togglePlanetary" type="button" class="seg-btn active" style="border:1px solid var(--blue);border-radius:4px;"></button>
+          </div>
+
+          <div class="inline-box">
+            <label for="maxDataAge" class="inline-box-title" data-i18n="labelMaxAge">데이터 최근 업데이트 제한</label>
+            <select id="maxDataAge" class="input-select compact" style="width:auto;min-width:140px;">
+              <option value="any" data-i18n="ageAny">Any</option>
+              <option value="1" data-i18n="age1">24h</option>
+              <option value="3" data-i18n="age3">3d</option>
+              <option value="7" data-i18n="age7">7d</option>
+              <option value="30" data-i18n="age30">30d</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- BLOCK 2: Station Cross-Conditions -->
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div class="section-head">
+            <h2 class="section-title" data-i18n="secStationTitle">STATION OWNER PROPERTIES</h2>
+            <span class="section-hint" data-i18n="secStationHint"></span>
+          </div>
+          <div id="stationConditionsContainer" class="grid-2"></div>
+        </div>
+
+        <!-- BLOCK 3: Star System Properties -->
+        <div id="systemPropsPanel" class="sub-card">
+          <div class="section-head">
+            <h2 class="section-title" data-i18n="secSystemTitle">STAR SYSTEM PROPERTIES</h2>
+            <button id="additionalBtn" type="button" class="btn-preset" style="padding:4px 9px;"></button>
+          </div>
+
+          <div class="grid-2">
+            <!-- Population -->
+            <div class="field">
+              <label class="field-label" data-i18n="labelPop">Population</label>
+              <div class="grid-2" style="gap:8px;">
+                <select id="popMin" class="input-select compact">
+                  <option value="0" data-i18n="popMinAny">Min: Any</option>
+                  <option value="10000">10,000+ (10K+)</option>
+                  <option value="1000000">1,000,000+ (1M+)</option>
+                  <option value="10000000">10,000,000+ (10M+)</option>
+                  <option value="100000000">100,000,000+ (100M+)</option>
+                  <option value="1000000000">1,000,000,000+ (1B+)</option>
+                </select>
+                <select id="popMax" class="input-select compact">
+                  <option value="0" data-i18n="popMaxAny">Max: Any</option>
+                  <option value="1000000">≤ 1M</option>
+                  <option value="100000000">≤ 100M</option>
+                  <option value="1000000000">≤ 1B</option>
+                  <option value="10000000000">≤ 10B</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Security -->
+            <div class="field">
+              <div class="field-label-row">
+                <span class="field-label" data-i18n="labelSecurity">Security level</span>
+                <button type="button" data-sys-clear="secIds" class="link-btn" data-i18n="btnAll">All</button>
+              </div>
+              <div id="securityChips" class="chip-list"></div>
+            </div>
+
+            <!-- Power -->
+            <div class="field">
+              <div class="field-label-row">
+                <span class="field-label" data-i18n="labelPower">Controlling Power</span>
+                <button type="button" data-sys-clear="pwrIds" class="link-btn" data-i18n="btnAll">All</button>
+              </div>
+              <div id="powerChips" class="chip-list"></div>
+            </div>
+
+            <!-- Powerplay State -->
+            <div class="field">
+              <div class="field-label-row">
+                <span class="field-label" data-i18n="labelPowerState">Powerplay state</span>
+                <button type="button" data-sys-clear="pwsIds" class="link-btn" data-i18n="btnAll">All</button>
+              </div>
+              <div id="powerStateChips" class="chip-list"></div>
+            </div>
+
+            <!-- System Controlling Faction Government -->
+            <div class="field">
+              <div class="field-label-row">
+                <span class="field-label" data-i18n="labelSysGov">Controlling faction government</span>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <button type="button" data-sys-clear="govIds" class="link-btn" data-i18n="btnAll">All</button>
+                  <div class="seg-group">
+                    <button id="sysGovIs" type="button" class="seg-btn active">Is</button>
+                    <button id="sysGovNot" type="button" class="seg-btn">Not</button>
+                  </div>
+                </div>
+              </div>
+              <div id="sysGovChips" class="chip-list"></div>
+            </div>
+
+            <!-- System Controlling Faction State -->
+            <div class="field">
+              <div class="field-label-row">
+                <span class="field-label" data-i18n="labelSysState">Controlling faction state</span>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <button type="button" data-sys-clear="stateIds" class="link-btn" data-i18n="btnAll">All</button>
+                  <div class="seg-group">
+                    <button id="sysStateAll" type="button" class="seg-btn">All</button>
+                    <button id="sysStateAny" type="button" class="seg-btn active">Any</button>
+                    <button id="sysStateNone" type="button" class="seg-btn">None</button>
+                  </div>
+                </div>
+              </div>
+              <div id="sysStateChips" class="chip-list"></div>
+            </div>
+          </div>
+
+          <!-- Additional Options -->
+          <div id="additionalOptions" class="grid-2 additional-box">
+            <div class="field">
+              <div class="field-label-row">
+                <span class="field-label" data-i18n="labelAllegiance">Allegiance</span>
+                <button type="button" data-sys-clear="algIds" class="link-btn" data-i18n="btnAll">All</button>
+              </div>
+              <div id="allegianceChips" class="chip-list"></div>
+            </div>
+            <div class="field">
+              <div class="field-label-row">
+                <span class="field-label" data-i18n="labelEconomy">Primary Economy</span>
+                <button type="button" data-sys-clear="ecoIds" class="link-btn" data-i18n="btnAll">All</button>
+              </div>
+              <div id="economyChips" class="chip-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Full-Width SEARCH CTA -->
+      <div class="form-footer">
+        <button id="searchBtn" type="button" class="btn-search">
+          <span data-i18n="btnSearch">SEARCH</span>
+          <span id="searchBtnBadge" class="search-badge mono tabular-nums">0</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Results Section -->
+    <section id="resultsSection" class="results-section">
+      <div class="results-head">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;">
+          <h2 class="results-title">
+            <span data-i18n="resultsTitle">SEARCH RESULTS</span>
+            <span id="resultCount" class="results-count mono tabular-nums">0</span>
+          </h2>
+          <span id="activeSummary" style="font-size:12px;color:var(--muted);"></span>
+        </div>
+
+        <div class="results-controls">
+          <label for="sortBy" style="color:var(--muted);" data-i18n="labelSort">Sort:</label>
+          <select id="sortBy" class="input-select compact" style="width:auto;">
+            <option value="distance" data-i18n="sortDist">Distance</option>
+            <option value="population" data-i18n="sortPop">Population</option>
+            <option value="updated" data-i18n="sortUpdated">System Updated</option>
+            <option value="station_updated" data-i18n="sortStationUpdated">Station Updated</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="resultsList" class="results-list"></div>
+      <button id="loadMoreBtn" type="button" class="btn-load-more" style="display:none;"></button>
+    </section>
+
+    <footer class="app-footer">
+      <span data-i18n="footerSource">Data source: Spansh (EDDN)</span>
+      <span id="footerCount" class="tabular-nums"></span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
