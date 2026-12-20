@@ -236,9 +236,9 @@ function applyPreset(presetName, silent = false) {
     filters.stationConditions[0].govMode = "is";
     filters.stationConditions[0].govIds = new Set(criminalIds);
 
-    // Condition #2: Planetary Port owned by Non-Criminal faction in Boom / Investment / Public Holiday
+    // Condition #2: Planetary Port / Planetary Outpost owned by Non-Criminal faction in Boom / Investment / Public Holiday
     filters.stationConditions[1].mode = "exists";
-    filters.stationConditions[1].typeIds = findDictIdsByNames("stType", ["Planetary Port"]);
+    filters.stationConditions[1].typeIds = findDictIdsByNames("stType", ["Planetary Port", "Planetary Outpost"]);
     filters.stationConditions[1].govMode = "not";
     filters.stationConditions[1].govIds = new Set(criminalIds);
     filters.stationConditions[1].stateMode = "any";
