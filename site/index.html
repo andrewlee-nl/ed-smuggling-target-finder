@@ -75,45 +75,47 @@
       <div class="form-body">
 
         <!-- BLOCK 1: Reference System, Max Radius, Planetary Toggle, Data Age -->
-        <div class="grid-2">
-          <div class="field">
-            <label for="refSystem" class="field-label" data-i18n="labelRefSystem">Near star system (기준 항성계)</label>
-            <input id="refSystem" type="text" autocomplete="off" class="input-text" />
-            <div id="refSuggestions" class="autocomplete-box"></div>
-            <div id="refWarn" style="display:none;font-size:12px;color:var(--warning);"></div>
-          </div>
-
-          <div class="field">
-            <div class="field-label-row">
-              <label for="maxRadiusInput" class="field-label" data-i18n="labelMaxRadius">Max distance (최대 1,000 ly)</label>
-              <span id="radiusLabel" class="mono tabular-nums" style="font-size:12px;font-weight:700;color:var(--blue-soft);">250 ly</span>
+        <div class="sub-card">
+          <div class="props-grid">
+            <div class="field prop-cell">
+              <label for="refSystem" class="field-label" data-i18n="labelRefSystem">Near star system (기준 항성계)</label>
+              <input id="refSystem" type="text" autocomplete="off" class="input-text" />
+              <div id="refSuggestions" class="autocomplete-box"></div>
+              <div id="refWarn" style="display:none;font-size:12px;color:var(--warning);"></div>
             </div>
-            <div class="radius-row">
-              <input id="maxRadiusRange" type="range" min="10" max="1000" step="10" value="250" class="radius-slider" />
-              <div style="display:flex;align-items:center;gap:4px;">
-                <input id="maxRadiusInput" type="number" min="1" max="1000" value="250" class="input-text mono tabular-nums radius-number" />
-                <span style="font-size:12px;color:var(--muted);">ly</span>
+
+            <div class="field prop-cell">
+              <div class="field-label-row">
+                <label for="maxRadiusInput" class="field-label" data-i18n="labelMaxRadius">Max distance (최대 1,000 ly)</label>
+                <span id="radiusLabel" class="mono tabular-nums" style="font-size:12px;font-weight:700;color:var(--blue-soft);">250 ly</span>
+              </div>
+              <div class="radius-row">
+                <input id="maxRadiusRange" type="range" min="10" max="1000" step="10" value="250" class="radius-slider" />
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <input id="maxRadiusInput" type="number" min="1" max="1000" value="250" class="input-text mono tabular-nums radius-number" />
+                  <span style="font-size:12px;color:var(--muted);">ly</span>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div class="inline-box">
-            <div>
-              <div class="inline-box-title" data-i18n="planetaryTitle">Horizons 행성 포트 포함</div>
-              <div class="inline-box-sub" data-i18n="planetarySub">Odyssey 지상 정착지는 항상 제외됨</div>
+            <div class="prop-cell" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <div>
+                <div class="inline-box-title" data-i18n="planetaryTitle">Horizons 행성 포트 포함</div>
+                <div class="inline-box-sub" data-i18n="planetarySub">Odyssey 지상 정착지는 항상 제외됨</div>
+              </div>
+              <button id="togglePlanetary" type="button" class="seg-btn active" style="border:1px solid var(--blue);border-radius:4px;flex-shrink:0;"></button>
             </div>
-            <button id="togglePlanetary" type="button" class="seg-btn active" style="border:1px solid var(--blue);border-radius:4px;"></button>
-          </div>
 
-          <div class="inline-box">
-            <label for="maxDataAge" class="inline-box-title" data-i18n="labelMaxAge">데이터 최근 업데이트 제한</label>
-            <select id="maxDataAge" class="input-select compact" style="width:auto;min-width:140px;">
-              <option value="any" data-i18n="ageAny">Any</option>
-              <option value="1" data-i18n="age1">24h</option>
-              <option value="3" data-i18n="age3">3d</option>
-              <option value="7" data-i18n="age7">7d</option>
-              <option value="30" data-i18n="age30">30d</option>
-            </select>
+            <div class="prop-cell" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <label for="maxDataAge" class="inline-box-title" data-i18n="labelMaxAge">데이터 최근 업데이트 제한</label>
+              <select id="maxDataAge" class="input-select compact" style="width:auto;min-width:140px;">
+                <option value="any" data-i18n="ageAny">Any</option>
+                <option value="1" data-i18n="age1">24h</option>
+                <option value="3" data-i18n="age3">3d</option>
+                <option value="7" data-i18n="age7">7d</option>
+                <option value="30" data-i18n="age30">30d</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -133,9 +135,9 @@
             <button id="additionalBtn" type="button" class="btn-preset" style="padding:4px 9px;"></button>
           </div>
 
-          <div class="grid-2">
+          <div class="props-grid">
             <!-- Population -->
-            <div class="field">
+            <div class="field prop-cell">
               <label class="field-label" data-i18n="labelPop">Population</label>
               <div class="grid-2" style="gap:8px;">
                 <select id="popMin" class="input-select compact">
@@ -157,7 +159,7 @@
             </div>
 
             <!-- Security -->
-            <div class="field">
+            <div class="field prop-cell">
               <div class="field-label-row">
                 <span class="field-label" data-i18n="labelSecurity">Security level</span>
                 <button type="button" data-sys-clear="secIds" class="link-btn" data-i18n="btnAll">All</button>
@@ -166,7 +168,7 @@
             </div>
 
             <!-- Power -->
-            <div class="field">
+            <div class="field prop-cell">
               <div class="field-label-row">
                 <span class="field-label" data-i18n="labelPower">Controlling Power</span>
                 <button type="button" data-sys-clear="pwrIds" class="link-btn" data-i18n="btnAll">All</button>
@@ -175,7 +177,7 @@
             </div>
 
             <!-- Powerplay State -->
-            <div class="field">
+            <div class="field prop-cell">
               <div class="field-label-row">
                 <span class="field-label" data-i18n="labelPowerState">Powerplay state</span>
                 <button type="button" data-sys-clear="pwsIds" class="link-btn" data-i18n="btnAll">All</button>
@@ -184,7 +186,7 @@
             </div>
 
             <!-- System Controlling Faction Government -->
-            <div class="field">
+            <div class="field prop-cell">
               <div class="field-label-row">
                 <span class="field-label" data-i18n="labelSysGov">Controlling faction government</span>
                 <div style="display:flex;gap:8px;align-items:center;">
@@ -199,7 +201,7 @@
             </div>
 
             <!-- System Controlling Faction State -->
-            <div class="field">
+            <div class="field prop-cell">
               <div class="field-label-row">
                 <span class="field-label" data-i18n="labelSysState">Controlling faction state</span>
                 <div style="display:flex;gap:8px;align-items:center;">
@@ -216,15 +218,15 @@
           </div>
 
           <!-- Additional Options -->
-          <div id="additionalOptions" class="grid-2 additional-box">
-            <div class="field">
+          <div id="additionalOptions" class="props-grid additional-box">
+            <div class="field prop-cell">
               <div class="field-label-row">
                 <span class="field-label" data-i18n="labelAllegiance">Allegiance</span>
                 <button type="button" data-sys-clear="algIds" class="link-btn" data-i18n="btnAll">All</button>
               </div>
               <div id="allegianceChips" class="chip-list"></div>
             </div>
-            <div class="field">
+            <div class="field prop-cell">
               <div class="field-label-row">
                 <span class="field-label" data-i18n="labelEconomy">Primary Economy</span>
                 <button type="button" data-sys-clear="ecoIds" class="link-btn" data-i18n="btnAll">All</button>

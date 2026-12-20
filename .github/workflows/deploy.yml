@@ -27,16 +27,44 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Determine whether full Spansh ETL rebuild is required
+        id: check
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -qE '^scripts/'; then
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          LIVE_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/index.json"
+          echo "Trying fast reuse of live index: $LIVE_URL"
+          mkdir -p site/data
+          if curl -fsSL --compressed "$LIVE_URL" -o site/data/index.json && [ -s site/data/index.json ]; then
+            echo "Fast reuse succeeded! Skipping 12-minute full Spansh ETL for UI-only push."
+            echo "rebuild=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Live index not available yet; running full ETL."
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Python
+        if: steps.check.outputs.rebuild == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
       - name: Install ETL dependencies
+        if: steps.check.outputs.rebuild == 'true'
         run: pip install -r scripts/requirements.txt
 
       - name: Build compact Spansh galaxy index
+        if: steps.check.outputs.rebuild == 'true'
         run: python scripts/build_data.py --output site/data/index.json
 
       - name: Setup GitHub Pages

@@ -376,9 +376,9 @@ function renderStationConditions() {
           </div>
         </div>
 
-        <div class="sub-card-body ${isOff ? "disabled" : ""}" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="sub-card-body condition-stack ${isOff ? "disabled" : ""}">
           <!-- Station Type -->
-          <div class="field">
+          <div class="field cond-group">
             <div class="field-label-row">
               <span class="field-label soft">${escapeHtml(t("labelStationType"))}</span>
               <div style="display:flex;gap:8px;align-items:center;">
@@ -399,7 +399,7 @@ function renderStationConditions() {
           </div>
 
           <!-- Pad, Arrival Distance, Black Market -->
-          <div class="grid-2" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;">
+          <div class="cond-group mini-grid-3">
             <div class="field">
               <label class="field-label soft">${escapeHtml(t("labelMinPad"))}</label>
               <select data-action="condSelect" data-idx="${idx}" data-field="minPadCode" class="input-select compact">
@@ -429,7 +429,7 @@ function renderStationConditions() {
           </div>
 
           <!-- Owner Government -->
-          <div class="field">
+          <div class="field cond-group">
             <div class="field-label-row">
               <span class="field-label soft">${escapeHtml(t("labelOwnerGov"))}</span>
               <div style="display:flex;gap:8px;align-items:center;">
@@ -450,7 +450,7 @@ function renderStationConditions() {
           </div>
 
           <!-- Owner Faction State -->
-          <div class="field">
+          <div class="field cond-group">
             <div class="field-label-row">
               <span class="field-label soft">${escapeHtml(t("labelOwnerState"))}</span>
               <div style="display:flex;gap:8px;align-items:center;">

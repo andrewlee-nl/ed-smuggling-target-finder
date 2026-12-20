@@ -525,6 +525,89 @@ a:hover {
   pointer-events: none;
 }
 
+/* Consistent Visual Dividers Inside All Cards */
+.condition-stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.condition-stack > .cond-group + .cond-group {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #2d3748;
+}
+
+.props-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+}
+
+.props-grid > .prop-cell {
+  padding: 12px 0;
+  border-top: 1px solid #2d3748;
+}
+
+.props-grid > .prop-cell:nth-child(1),
+.props-grid > .prop-cell:nth-child(2) {
+  border-top: none;
+  padding-top: 2px;
+}
+
+.props-grid > .prop-cell:nth-child(odd) {
+  padding-right: 14px;
+}
+
+.props-grid > .prop-cell:nth-child(even) {
+  padding-left: 14px;
+  border-left: 1px solid #2d3748;
+}
+
+.props-grid > .prop-cell:nth-last-child(1),
+.props-grid > .prop-cell:nth-last-child(2) {
+  padding-bottom: 2px;
+}
+
+.mini-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mini-grid-3 > .field + .field {
+  padding-left: 10px;
+  border-left: 1px solid #283242;
+}
+
+@media (max-width: 768px) {
+  .props-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .props-grid > .prop-cell:nth-child(2) {
+    border-top: 1px solid #2d3748;
+    padding-top: 12px;
+  }
+  .props-grid > .prop-cell:nth-child(odd),
+  .props-grid > .prop-cell:nth-child(even) {
+    padding-left: 0;
+    padding-right: 0;
+    border-left: none;
+  }
+  .props-grid > .prop-cell:nth-last-child(2) {
+    padding-bottom: 12px;
+  }
+  .mini-grid-3 {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .mini-grid-3 > .field + .field {
+    padding-left: 0;
+    padding-top: 8px;
+    border-left: none;
+    border-top: 1px solid #283242;
+  }
+}
+
 .sub-card-head {
   display: flex;
   flex-wrap: wrap;
@@ -615,7 +698,7 @@ a:hover {
 .additional-box {
   display: none;
   padding-top: 12px;
-  border-top: 1px solid var(--border-sub);
+  border-top: 1px solid #2d3748;
 }
 
 .additional-box.open {
@@ -845,6 +928,11 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+
+.station-row + .station-row {
+  padding-top: 5px;
+  border-top: 1px solid #26303f;
 }
 
 .station-tags {
