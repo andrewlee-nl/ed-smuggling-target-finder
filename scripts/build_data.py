@@ -82,6 +82,16 @@ def parse_iso_to_epoch(value: Any) -> int:
         return 0
 
 
+def normalize_government(gov: Any) -> str:
+    if not isinstance(gov, str) or not gov.strip():
+        return "None"
+    val = gov.strip()
+    # Post Law & Disorder update: legacy Anarchy minor faction government is Criminal
+    if val.lower() == "anarchy":
+        return "Criminal"
+    return val
+
+
 def parse_pad_code(landing_pads: Any) -> int:
     if not isinstance(landing_pads, dict):
         return 0
@@ -309,20 +319,20 @@ def build_index(source: str, output_path: Path, limit: int = 0) -> dict[str, Any
                         continue
                     fname = f.get("name")
                     if isinstance(fname, str) and fname.strip():
-                        fgov = f.get("government") if isinstance(f.get("government"), str) else "None"
+                        fgov = normalize_government(f.get("government"))
                         fstates = extract_active_states(f)
                         faction_lookup[fname.strip().lower()] = (fgov, fstates)
 
             # System controlling faction
             cf_obj = sys_obj.get("controllingFaction")
             cf_name = "Unknown"
-            cf_gov = sys_obj.get("government") if isinstance(sys_obj.get("government"), str) else "None"
+            cf_gov = normalize_government(sys_obj.get("government"))
             cf_states = ["None"]
             if isinstance(cf_obj, dict):
                 if isinstance(cf_obj.get("name"), str) and cf_obj["name"].strip():
                     cf_name = cf_obj["name"].strip()
                 if isinstance(cf_obj.get("government"), str) and cf_obj["government"].strip():
-                    cf_gov = cf_obj["government"].strip()
+                    cf_gov = normalize_government(cf_obj.get("government"))
                 cf_states = extract_active_states(cf_obj)
                 # Enrich from factions[] if controllingFaction omitted activeStates
                 if cf_states == ["None"] and cf_name.lower() in faction_lookup:
@@ -355,7 +365,7 @@ def build_index(source: str, output_path: Path, limit: int = 0) -> dict[str, Any
                 if owner_name and owner_name.lower() in faction_lookup:
                     owner_gov, owner_states = faction_lookup[owner_name.lower()]
                 else:
-                    owner_gov = st.get("government") if isinstance(st.get("government"), str) else "None"
+                    owner_gov = normalize_government(st.get("government"))
                     raw_st_state = st.get("controllingFactionState")
                     owner_states = [raw_st_state.strip()] if isinstance(raw_st_state, str) and raw_st_state.strip() else ["None"]
 

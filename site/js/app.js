@@ -155,6 +155,26 @@ function showToast(msg) {
   toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
 }
 
+function normalizeDatasetGovernments(data) {
+  const govs = data?.dicts?.gov;
+  if (!Array.isArray(govs)) return;
+  const anarchyIdx = govs.findIndex(g => (g || "").toLowerCase() === "anarchy");
+  if (anarchyIdx === -1) return;
+  const criminalIdx = govs.findIndex(g => (g || "").toLowerCase() === "criminal");
+  if (criminalIdx === -1) {
+    govs[anarchyIdx] = "Criminal";
+  } else {
+    // Merge any Anarchy IDs into Criminal ID
+    for (const s of (data.systems || [])) {
+      if (s[12] === anarchyIdx) s[12] = criminalIdx;
+      for (const st of (s[17] || [])) {
+        if (st[5] === anarchyIdx) st[5] = criminalIdx;
+      }
+    }
+    govs[anarchyIdx] = "None";
+  }
+}
+
 // ====== Data Loading ======
 async function loadDataset() {
   const loadingEl = document.getElementById("loadingBar");
@@ -178,6 +198,7 @@ async function loadDataset() {
     }
   }
 
+  normalizeDatasetGovernments(dataset);
   loadingEl.style.display = "none";
   refLookup = buildSystemLookup(dataset);
 
