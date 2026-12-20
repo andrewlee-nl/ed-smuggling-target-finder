@@ -111,13 +111,17 @@ function findGovIdsByMatcher(predicate) {
   return out;
 }
 
-function findStateIdsByNames(names) {
+function findDictIdsByNames(dictKey, names) {
   const wanted = new Set(names.map(n => n.toLowerCase()));
   const out = new Set();
-  (dataset?.dicts?.state || []).forEach((name, idx) => {
-    if (wanted.has(name.toLowerCase())) out.add(idx);
+  (dataset?.dicts?.[dictKey] || []).forEach((name, idx) => {
+    if (wanted.has((name || "").toLowerCase())) out.add(idx);
   });
   return out;
+}
+
+function findStateIdsByNames(names) {
+  return findDictIdsByNames("state", names);
 }
 
 function findStarportTypeIds() {
@@ -223,33 +227,32 @@ function applyPreset(presetName, silent = false) {
   resetFilters(true);
 
   const criminalIds = findGovIdsByMatcher(isCriminalGovName);
-  const starportIds = findStarportTypeIds();
 
   if (presetName === "criminal_combo") {
+    filters.includePlanetary = true;
+
+    // Condition #1: Any station owned by Criminal faction
     filters.stationConditions[0].mode = "exists";
     filters.stationConditions[0].govMode = "is";
     filters.stationConditions[0].govIds = new Set(criminalIds);
 
+    // Condition #2: Planetary Port owned by Non-Criminal faction in Boom / Investment / Public Holiday
     filters.stationConditions[1].mode = "exists";
-    filters.stationConditions[1].typeIds = new Set(starportIds);
+    filters.stationConditions[1].typeIds = findDictIdsByNames("stType", ["Planetary Port"]);
     filters.stationConditions[1].govMode = "not";
     filters.stationConditions[1].govIds = new Set(criminalIds);
+    filters.stationConditions[1].stateMode = "any";
+    filters.stationConditions[1].stateIds = findStateIdsByNames(["Boom", "Investment", "Public Holiday"]);
+
+    // Star System Properties: High Security
+    filters.system.secIds = findDictIdsByNames("sec", ["High"]);
 
     setRadiusValue(250, true);
     if (!silent) showToast(t("toastPresetCriminal"));
-  } else if (presetName === "war_boom") {
-    filters.stationConditions[0].mode = "exists";
-    filters.stationConditions[0].govMode = "is";
-    filters.stationConditions[0].govIds = new Set(criminalIds);
-    filters.stationConditions[0].stateMode = "any";
-    filters.stationConditions[0].stateIds = findStateIdsByNames(["Boom", "War", "Civil War"]);
-
-    filters.stationConditions[1].mode = "off";
-    setRadiusValue(500, true);
-    if (!silent) showToast(t("toastPresetWarBoom"));
   }
 
   if (!silent) {
+    renderStaticText();
     renderAll();
   }
 }
@@ -700,7 +703,6 @@ function bindEvents() {
   document.getElementById("langKoBtn").addEventListener("click", () => setLanguage("ko"));
   document.getElementById("langEnBtn").addEventListener("click", () => setLanguage("en"));
   document.getElementById("presetCriminalBtn").addEventListener("click", () => applyPreset("criminal_combo"));
-  document.getElementById("presetWarBoomBtn").addEventListener("click", () => applyPreset("war_boom"));
   document.getElementById("resetBtn").addEventListener("click", () => resetFilters());
 
   // Reference System Autocomplete
