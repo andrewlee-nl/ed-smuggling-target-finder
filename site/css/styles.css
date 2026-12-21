@@ -430,15 +430,15 @@ a:hover { text-decoration: underline; }
 
 /* Illegal Goods Table */
 .table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--sub); }
-table { width: 100%; border-collapse: collapse; min-width: 780px; }
+table { width: 100%; border-collapse: collapse; min-width: 720px; }
 thead th {
   background: #161b22;
   color: var(--blue-text);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 10px 12px;
+  letter-spacing: 0.03em;
+  padding: 9px 8px;
   text-align: left;
   border-bottom: 2px solid var(--border);
   white-space: nowrap;
@@ -458,7 +458,7 @@ thead th.sort-active {
 }
 .sort-icon {
   display: inline-block;
-  margin-left: 4px;
+  margin-left: 3px;
   font-size: 10px;
   opacity: 0.35;
 }
@@ -469,7 +469,7 @@ tbody tr { border-bottom: 1px solid var(--border-sub); cursor: pointer; transiti
 tbody tr:last-child { border-bottom: none; }
 tbody tr:hover { background: rgba(37, 120, 181, 0.12); }
 tbody tr.selected { background: rgba(37, 120, 181, 0.26); box-shadow: inset 3px 0 0 var(--blue); }
-tbody td { padding: 9px 12px; font-size: 13px; vertical-align: middle; }
+tbody td { padding: 8px 8px; font-size: 12.5px; vertical-align: middle; }
 
 /* Primary SEARCH CTA */
 .btn-search-cta {

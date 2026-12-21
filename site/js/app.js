@@ -518,7 +518,7 @@ function renderIllegalResults() {
           <!-- Sell Target Hero Header -->
           <div class="smuggle-top">
             <div class="station-tags">
-              <span class="target-kicker">Black Market Target</span>
+              <span class="target-kicker">Smuggling Target</span>
               <button type="button" data-copy-sys="${escapeHtml(r.sysName)}" class="sys-name-btn" title="Copy Sell System">
                 <span>${escapeHtml(r.sysName)}</span><span style="font-size:11px;color:var(--muted);font-weight:400;">❐</span>
               </button>
