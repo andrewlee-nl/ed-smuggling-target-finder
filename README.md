@@ -1,29 +1,60 @@
 # ED Smuggling Target Finder
 
-Elite Dangerous star system cross-station search web tool (KOR / ENG).  
-Find populated star systems within up to **1,000 ly** matching combined station ownership conditions (e.g., Criminal/Anarchy-owned station + Non-Criminal-owned Starport in the same system), minor faction active states (`Boom`, `War`, etc.), security levels, Powerplay 2.0 control, population, and per-item update timestamps.
+**Live Web App:** [https://andrewlee-nl.github.io/ed-smuggling-target-finder/](https://andrewlee-nl.github.io/ed-smuggling-target-finder/)
+
+An *Elite Dangerous* smuggling and Black Market target search tool powered by daily **Spansh / EDDN** community galaxy dumps and **Law & Disorder** Black Market spawn rules — hosted 100% statically on GitHub Pages with zero backend infrastructure.
+
+---
 
 ## Features
-- **Cross-Station Conditions (2 AND slots)**: Filter systems requiring multiple distinct station/owner combinations simultaneously (station type, landing pad, arrival distance, Black Market, owner government Is/Not, owner faction states All/Any/None).
-- **System Properties**: Reference system autocomplete, configurable radius (`1–1,000 ly`), population range, security level, controlling Power & Powerplay state, system controlling faction government & active states, allegiance, and primary economy.
-- **Per-Item Update Timestamps**: Displays last update times separately for the daily Spansh dump, system data, Powerplay data, faction data, and each individual station.
-- **Always Excluded**: `Odyssey Settlement` / `Surface Settlement`, `Installation`, `Drake-Class Carrier`, `Space Construction Depot`, `Planetary Construction Depot`.
-- **Bilingual UI**: Instant `KOR | ENG` language switch.
-- **Zero-Cost Hosting**: Automated daily ETL via **GitHub Actions** + static hosting on **GitHub Pages**.
+
+### 1. Illegal Goods Tab (Default)
+- **Live Illegal Goods Catalog**: Displays 18 tradeable illegal/prohibited commodities with Galactic Average Sell Price, Minimum Supply Buy Price, Maximum Market Sell Price, and Estimated Black Market Price / Profit per ton.
+- **Customizable Black Market Multipliers (`⚙` Settings)**: Adjust Low / Medium / High Security multipliers, Archon Delaine Black Market bonus (`+30%`), table preview tier, and Powerplay Black Market suppression filtering. Settings persist automatically in your browser (`localStorage`).
+- **On-Demand Buy & Sell Route Search**:
+  - **Where to Buy (Supply)**: Finds stations with active stock (`supply > 0`) near your current star system (up to `1,000 ly`), sortable by distance, lowest buy price, or highest supply.
+  - **Where to Sell (Black Market · Rule-Based)**: Evaluates **Law & Disorder** Black Market spawning rules directly (independent of stale pre-update EDDN flags) and flags Powerplay suppression zones (`A. Lavigny-Duval`, `Yuri Grom`, `Pranav Antal` Fortified/Stronghold) as well as `Archon Delaine` bonus systems.
+
+### 2. Black Market (Cross-Station) Tab
+- **2-Slot Cross-Station Conditions (`AND`)**: Search star systems that simultaneously satisfy multiple distinct station ownership conditions (e.g., Condition #1: Criminal-owned dockable port + Condition #2: Non-Criminal Planetary Port/Outpost in `Boom` / `Investment` / `Public Holiday` in a `High Security` system).
+- **Full System & Faction Filtering**: Reference system autocomplete across 160,000+ populated systems, configurable search radius (`1–1,000 ly`), population range, security level, controlling Power & Powerplay state, controlling faction government (`Is` / `Not`) & active states (`All` / `Any` / `None`), allegiance, and primary economy.
+- **Per-Item Update Timestamps**: Separately displays update timestamps for the daily Spansh dump, system metadata, Powerplay data, faction states, and each individual station.
+
+### 3. Always-Excluded Non-Relevant Facilities
+To keep smuggling searches clean and fast, the ETL automatically excludes:
+- `Odyssey Settlement` / `Surface Settlement`
+- `Installation` / `Surface Installation`
+- `Drake-Class Carrier` (Fleet Carriers)
+- `Space Construction Depot` / `Planetary Construction Depot` / `System Colonisation Ship`
+
+---
+
+## Automated Data Pipeline
+
+- **Data Source**: Spansh `galaxy_populated.json.gz` (community EDDN data).
+- **Smart 12-Hour Schedule**: GitHub Actions checks Spansh every 12 hours (`05:00` & `17:00 UTC`) using a zero-body HTTP `HEAD` request (`ETag` / `Last-Modified`). It only downloads and rebuilds when a newer dump is published, and preserves the existing live site if Spansh is temporarily unavailable.
+- **Fast UI-Only Deploys**: Frontend-only commits reuse the deployed data files and go live in ~20 seconds.
+
+---
 
 ## Local Preview
-No Node.js installation required—only Python 3:
-```powershell
+
+No Node.js or build tools required — only Python 3:
+
+```bash
 python -m http.server 8000 --directory site
 ```
-Then open `http://localhost:8000` in your browser.
 
-To test the Spansh ETL locally with a small slice (e.g. first 500 systems):
-```powershell
-python scripts/build_data.py --limit 500 --output site/data/index.json
+Open `http://localhost:8000` in your browser (uses built-in sample data when `site/data/index.json` is not present locally).
+
+To test the Spansh streaming ETL locally on a small slice (e.g., first 200 systems):
+
+```bash
+python scripts/build_data.py --limit 200 --output site/data/index.json
 ```
 
-## Documentation
-Beginner-friendly manuals are located in `docs/`:
-- `docs/ED_Smuggling_Target_Finder_개발_및_운영_매뉴얼.docx`
-- `docs/ED_Smuggling_Target_Finder_이용_가이드.docx`
+---
+
+## Credits & Disclaimer
+- Galaxy, faction, and market data sourced from [Spansh](https://spansh.co.uk) via the [Elite Dangerous Data Network (EDDN)](https://github.com/EDCD/EDDN).
+- Not affiliated with Frontier Developments plc. *Elite Dangerous* is a trademark of Frontier Developments plc.
