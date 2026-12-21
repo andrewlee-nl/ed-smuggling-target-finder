@@ -17,6 +17,7 @@ import {
   searchSystemNames,
   searchBuyLocations,
   searchBlackMarketSellTargets,
+  pairSellCentricRoutes,
   executeSearch,
   decodeStateMask
 } from "./search.js";
@@ -49,11 +50,13 @@ const igState = {
   selectedSymbol: "ImperialSlaves",
   sortCol: "estProfit",
   sortDir: "desc",
-  buySort: "distance",
+  buyMode: "nearest",
+  cargoCap: 256,
   sellSort: "profit",
   lastBuys: [],
   lastSells: [],
-  buyVisible: ROUTE_PAGE_SIZE,
+  selectedBuyOverride: {},
+  openDrawers: new Set(),
   sellVisible: ROUTE_PAGE_SIZE
 };
 
@@ -289,7 +292,7 @@ function renderMetaHeader() {
 
   document.getElementById("sampleNotice").classList.toggle("visible", isSampleMode);
   document.getElementById("footerCount").textContent =
-    `Indexed: ${(dataset.meta.systemCount || 0).toLocaleString()} populated systems · ${(dataset.meta.stationCount || 0).toLocaleString()} dockable stations`;
+    `${(dataset.meta.systemCount || 0).toLocaleString()} systems · ${(dataset.meta.stationCount || 0).toLocaleString()} stations`;
 }
 
 // ====== Tab Switching ======
@@ -408,15 +411,18 @@ async function executeIllegalSearch() {
   if (!good) return;
 
   igState.viewMode = "results";
-  igState.buyVisible = ROUTE_PAGE_SIZE;
   igState.sellVisible = ROUTE_PAGE_SIZE;
+  igState.selectedBuyOverride = {};
+  igState.openDrawers.clear();
 
   document.getElementById("illegalFormView").style.display = "none";
   document.getElementById("illegalResultsView").style.display = "flex";
   document.getElementById("igSupplyLoading").style.display = "flex";
+  document.getElementById("sellCentricRouteList").innerHTML = "";
+  document.getElementById("sellLoadMoreBtn").style.display = "none";
   window.scrollTo({ top: 0, behavior: "smooth" });
 
-  // Run rule-based Black Market sell search immediately
+  // Run rule-based Black Market sell search
   const { results: sellResults, refFound } = searchBlackMarketSellTargets(dataset, refLookup, good, igState, settings);
   igState.lastSells = sellResults;
 
@@ -424,10 +430,14 @@ async function executeIllegalSearch() {
   warn.style.display = refFound || !igState.refSystem.trim() ? "none" : "block";
   warn.textContent = "Reference system not found; calculating distance from (0, 0, 0).";
 
-  // Fetch on-demand commodity supply file
+  // Fetch on-demand commodity supply file and build candidate buy pool (expanded +150 ly so edge sell targets find nearby buys)
   const supplyData = await fetchSupplyForCommodity(good.symbol);
   document.getElementById("igSupplyLoading").style.display = "none";
-  igState.lastBuys = searchBuyLocations(supplyData, refLookup, igState);
+  let buyPool = searchBuyLocations(supplyData, refLookup, igState, Math.min(1150, igState.maxRadius + 150));
+  if (buyPool.length === 0) {
+    buyPool = searchBuyLocations(supplyData, refLookup, igState, 999999);
+  }
+  igState.lastBuys = buyPool;
 
   renderIllegalResults();
 }
@@ -447,133 +457,233 @@ function renderIllegalResults() {
   const effDelaine = getEffectiveDelainePct(settings);
   const estBmPreview = calcEstBmPrice(good.avgSell, settings.previewTier, settings.delaineEnabled && settings.previewDelaine, settings);
   const ruleInfo = COMMODITY_RULES[good.symbol]?.summary || "";
+  const cargoCap = Math.max(1, Math.min(2000, Number(igState.cargoCap) || 256));
 
-  document.getElementById("igResultsSummary").innerHTML = `
-    <span class="badge badge-blue">COMMODITY</span>
-    <strong style="font-size:16px;">${escapeHtml(good.name)}</strong>
-    <span class="badge badge-neutral">Ref: ${escapeHtml(igState.refSystem || "(0,0,0)")} · ≤ ${igState.maxRadius.toLocaleString()} ly</span>
-    <span class="badge badge-neutral">Sec: ${escapeHtml(Array.from(igState.secs).join(", "))}</span>
-    <span class="mono tabular-nums" style="font-size:12px;color:#fde68a;">Avg ${good.avgSell.toLocaleString()} · Max ${good.maxSell.toLocaleString()} · Est. Black Market ~${estBmPreview.toLocaleString()} Cr</span>
-    ${ruleInfo ? `<span style="font-size:12px;color:var(--muted);">(${escapeHtml(ruleInfo)})</span>` : ""}`;
-
-  // Sort & render BUY list
-  const buys = [...igState.lastBuys];
-  buys.sort((a, b) => {
-    if (igState.buySort === "price") return a.buyPrice - b.buyPrice || a.dist - b.dist;
-    if (igState.buySort === "supply") return b.supply - a.supply || a.dist - b.dist;
-    return a.dist - b.dist || a.buyPrice - b.buyPrice;
+  // Pair Sell Targets with best Buy Sources
+  const paired = pairSellCentricRoutes(igState.lastSells, igState.lastBuys, good, igState.buyMode, settings, 6).map(r => {
+    const overrideKey = igState.selectedBuyOverride[r.sellKey];
+    const chosenBuy = (overrideKey && r.rankedBuys.find(b => b.buyKey === overrideKey)) || r.rankedBuys[0] || null;
+    const buyPrice = chosenBuy ? chosenBuy.buyPrice : good.minBuy;
+    const estProfit = r.estBm - buyPrice;
+    const marginPct = buyPrice > 0 ? Math.round((estProfit / buyPrice) * 100) : 0;
+    return { ...r, chosenBuy, estProfit, marginPct };
   });
 
-  document.getElementById("buyCount").textContent = `(${buys.length.toLocaleString()})`;
-  const buySlice = buys.slice(0, igState.buyVisible);
-  document.getElementById("buyList").innerHTML = buySlice.length === 0
-    ? `<div style="padding:24px;text-align:center;color:var(--muted);font-size:12px;">No supply stations within ${igState.maxRadius} ly. Click "← Edit Conditions" to expand radius.</div>`
-    : buySlice.map(b => {
-      const ago = formatRelativeTime(b.mktTs, nowSec, LANG);
-      const inaraUrl = `https://inara.cz/elite/starsystem/?search=${encodeURIComponent(b.sysName)}`;
-      const spanshUrl = b.id64 ? `https://spansh.co.uk/system/${b.id64}` : "https://spansh.co.uk/systems";
-      return `
-        <div class="station-card">
-          <div class="station-row">
-            <div class="station-tags">
-              <button type="button" data-copy-sys="${escapeHtml(b.sysName)}" class="sys-name-btn" title="Click to copy system name">
-                <span>${escapeHtml(b.sysName)}</span><span style="font-size:11px;color:var(--muted);font-weight:400;">❐</span>
-              </button>
-              <span class="badge badge-blue mono tabular-nums">${b.dist.toFixed(1)} ly</span>
-              <span class="badge ${isCriminalGovName(b.ownerGov) ? "badge-criminal" : "badge-neutral"}">${escapeHtml(b.ownerGov)}</span>
-              <a href="${inaraUrl}" target="_blank" rel="noopener noreferrer" class="ext-link">INARA ↗</a>
-              <a href="${spanshUrl}" target="_blank" rel="noopener noreferrer" class="ext-link">Spansh ↗</a>
-            </div>
-            <span class="mono tabular-nums" style="font-size:14px;font-weight:800;color:var(--blue-soft);">${b.buyPrice.toLocaleString()} Cr</span>
-          </div>
-          <div class="station-row">
-            <div class="station-tags">
-              <strong style="color:var(--text)">${escapeHtml(b.stName)}</strong>
-              <span class="badge badge-neutral">${escapeHtml(b.stType)}</span>
-              <span class="badge badge-blue mono">${padLabel(b.padCode)}</span>
-            </div>
-            <div class="station-tags mono tabular-nums" style="color:var(--muted)">
-              <span style="color:var(--text-soft)">Supply: <strong>${b.supply.toLocaleString()} t</strong></span>
-              <span>·</span>
-              <span>${b.distLs.toLocaleString()} ls</span>
-              <span>·</span>
-              <span class="${ago.cls}" title="${escapeHtml(ago.utc)} / ${escapeHtml(ago.local)}">${escapeHtml(ago.rel)}</span>
-            </div>
-          </div>
-        </div>`;
-    }).join("");
-
-  const buyMoreBtn = document.getElementById("buyLoadMoreBtn");
-  if (buys.length > igState.buyVisible) {
-    buyMoreBtn.style.display = "block";
-    buyMoreBtn.textContent = `Load more supply stations (${igState.buyVisible} / ${buys.length.toLocaleString()})`;
-  } else {
-    buyMoreBtn.style.display = "none";
-  }
-
-  // Re-evaluate SELL list with current settings & sort
-  const sells = igState.lastSells.map(s => {
-    const estBm = calcEstBmPrice(good.avgSell, s.tierKey, s.isDelaine, settings);
-    return { ...s, estBm, estProfit: estBm - good.minBuy };
-  }).filter(s => !settings.hideSuppressedPP || !s.ppSuppressed);
-
-  sells.sort((a, b) => {
+  // Sort Sell-Centric Routes
+  paired.sort((a, b) => {
     if (igState.sellSort === "distance") return a.dist - b.dist || b.estProfit - a.estProfit;
+    if (igState.sellSort === "hop") return (a.chosenBuy?.hopDist ?? 99999) - (b.chosenBuy?.hopDist ?? 99999) || b.estProfit - a.estProfit;
     if (igState.sellSort === "updated") return b.stTs - a.stTs || a.dist - b.dist;
     return b.estProfit - a.estProfit || a.dist - b.dist;
   });
 
-  document.getElementById("sellCount").textContent = `(${sells.length.toLocaleString()})`;
-  const sellSlice = sells.slice(0, igState.sellVisible);
-  document.getElementById("sellList").innerHTML = sellSlice.length === 0
-    ? `<div style="padding:24px;text-align:center;color:var(--muted);font-size:12px;">No rule-eligible Black Market targets match current filters within ${igState.maxRadius} ly.</div>`
-    : sellSlice.map(s => {
-      const stAgo = formatRelativeTime(s.stTs, nowSec, LANG);
-      const inaraUrl = `https://inara.cz/elite/starsystem/?search=${encodeURIComponent(s.sysName)}`;
-      const spanshUrl = s.id64 ? `https://spansh.co.uk/system/${s.id64}` : "https://spansh.co.uk/systems";
-      return `
-        <div class="station-card">
-          <div class="station-row">
-            <div class="station-tags">
-              <button type="button" data-copy-sys="${escapeHtml(s.sysName)}" class="sys-name-btn" title="Click to copy system name">
-                <span>${escapeHtml(s.sysName)}</span><span style="font-size:11px;color:var(--muted);font-weight:400;">❐</span>
-              </button>
-              <span class="badge badge-blue mono tabular-nums">${s.dist.toFixed(1)} ly</span>
-              <span class="badge badge-neutral">${escapeHtml(s.secName)} Sec (${getMultForTier(s.tierKey, settings)}×)</span>
-              ${s.isDelaine && effDelaine > 0 ? `<span class="badge badge-green">Delaine +${effDelaine}%</span>` : ""}
-              ${s.ppSuppressed ? `<span class="badge badge-criminal" title="Powerplay Fortified/Stronghold closes Black Market">Powerplay Black Market Closed</span>` : ""}
-              <a href="${inaraUrl}" target="_blank" rel="noopener noreferrer" class="ext-link">INARA ↗</a>
-              <a href="${spanshUrl}" target="_blank" rel="noopener noreferrer" class="ext-link">Spansh ↗</a>
-            </div>
-            <div style="text-align:right;" class="mono tabular-nums">
-              <div style="font-size:13px;font-weight:800;color:#fde68a;">~${s.estBm.toLocaleString()} Cr</div>
-              <div style="font-size:11px;color:${s.estProfit >= 0 ? "var(--success)" : "var(--danger-text)"};">${s.estProfit >= 0 ? "+" : ""}${s.estProfit.toLocaleString()} Cr/t</div>
-            </div>
-          </div>
-          <div class="station-row">
-            <div class="station-tags">
-              <strong style="color:var(--text)">${escapeHtml(s.stName)}</strong>
-              <span class="badge badge-neutral">${escapeHtml(s.stType)}</span>
-              <span class="badge badge-blue mono">${padLabel(s.padCode)}</span>
-              <span class="badge badge-bm">Black Market Rule Match</span>
-              ${s.eddnBm ? `<span class="badge badge-neutral" title="Also observed in EDDN station services">EDDN Black Market ✓</span>` : ""}
-              ${s.eddnProhib ? `<span class="badge badge-neutral" title="Also listed in EDDN prohibitedCommodities">EDDN Prohibited ✓</span>` : ""}
-              <span class="badge ${s.isDelaine && effDelaine > 0 ? "badge-green" : "badge-neutral"}" title="System Powerplay Faction (${escapeHtml(s.powerState)})">${escapeHtml(s.power)}</span>
-              <span class="badge badge-neutral">${escapeHtml(s.ownerGov)}</span>
-              ${s.ownerStates.map(st => `<span class="badge badge-blue">${escapeHtml(st)}</span>`).join("")}
-            </div>
-            <span class="mono tabular-nums" style="color:var(--muted)">
-              ${s.distLs.toLocaleString()} ls · <span class="${stAgo.cls}" title="${escapeHtml(stAgo.utc)} / ${escapeHtml(stAgo.local)}">${escapeHtml(stAgo.rel)}</span>
-            </span>
-          </div>
-          <div style="font-size:11px;color:var(--muted);">${escapeHtml(s.ruleText)}</div>
-        </div>`;
-    }).join("");
+  document.getElementById("igResultsSummary").innerHTML = `
+    <span class="badge badge-blue">SMUGGLING ROUTES</span>
+    <strong style="font-size:16px;">${escapeHtml(good.name)}</strong>
+    <span class="badge badge-neutral mono tabular-nums">${paired.length.toLocaleString()} Sell Targets</span>
+    <span class="badge badge-neutral">Ref: ${escapeHtml(igState.refSystem || "(0,0,0)")} · ≤ ${igState.maxRadius.toLocaleString()} ly</span>
+    <span class="badge badge-neutral">Sec: ${escapeHtml(Array.from(igState.secs).join(", "))}</span>
+    <span class="mono tabular-nums" style="font-size:12px;color:#d6c394;">Avg ${good.avgSell.toLocaleString()} · Max ${good.maxSell.toLocaleString()} · Est. Black Market ~${estBmPreview.toLocaleString()} Cr</span>
+    ${ruleInfo ? `<span style="font-size:12px;color:var(--muted);">(${escapeHtml(ruleInfo)})</span>` : ""}`;
 
+  const listEl = document.getElementById("sellCentricRouteList");
   const sellMoreBtn = document.getElementById("sellLoadMoreBtn");
-  if (sells.length > igState.sellVisible) {
+
+  if (paired.length === 0) {
+    listEl.innerHTML = `
+      <div class="empty-state">
+        <div style="font-size:14px;font-weight:700;margin-bottom:4px;">No rule-eligible Black Market sell targets match current filters</div>
+        <div style="font-size:12px;color:var(--muted);">Click "← Edit Conditions / Choose Another Good" to expand radius or adjust filters.</div>
+      </div>`;
+    sellMoreBtn.style.display = "none";
+    return;
+  }
+
+  const slice = paired.slice(0, igState.sellVisible);
+  listEl.innerHTML = slice.map(r => {
+    const b = r.chosenBuy;
+    const tripProfit = r.estProfit * cargoCap;
+    const stAgo = formatRelativeTime(r.stTs, nowSec, LANG);
+    const buyAgo = b ? formatRelativeTime(b.mktTs, nowSec, LANG) : null;
+    const inaraSell = `https://inara.cz/elite/starsystem/?search=${encodeURIComponent(r.sysName)}`;
+    const spanshSell = r.id64 ? `https://spansh.co.uk/system/${r.id64}` : "https://spansh.co.uk/systems";
+    const inaraBuy = b ? `https://inara.cz/elite/starsystem/?search=${encodeURIComponent(b.sysName)}` : "#";
+    const spanshBuy = b && b.id64 ? `https://spansh.co.uk/system/${b.id64}` : "https://spansh.co.uk/systems";
+    const drawerOpen = igState.openDrawers.has(r.sellKey);
+
+    return `
+      <article class="smuggle-card">
+        <!-- LEFT MAIN: Sell-Centric Header + BUY -> SELL Flow -->
+        <div class="smuggle-main">
+          <!-- Sell Target Hero Header -->
+          <div class="smuggle-top">
+            <div class="station-tags">
+              <span class="target-kicker">Black Market Target</span>
+              <button type="button" data-copy-sys="${escapeHtml(r.sysName)}" class="sys-name-btn" title="Copy Sell System">
+                <span>${escapeHtml(r.sysName)}</span><span style="font-size:11px;color:var(--muted);font-weight:400;">❐</span>
+              </button>
+              <span class="badge badge-neutral">${escapeHtml(r.secName)} Sec (${getMultForTier(r.tierKey, settings)}×)</span>
+              ${r.isDelaine && effDelaine > 0 ? `<span class="badge badge-green">Delaine +${effDelaine}%</span>` : ""}
+              ${r.ppSuppressed ? `<span class="badge badge-criminal" title="Powerplay Fortified/Stronghold closes Black Market">Powerplay Black Market Closed</span>` : ""}
+            </div>
+            <div class="station-tags">
+              <span class="badge badge-bm">Black Market Rule Match</span>
+              ${r.eddnBm ? `<span class="badge badge-neutral" title="Also observed in EDDN station services">EDDN Black Market ✓</span>` : ""}
+              ${r.eddnProhib ? `<span class="badge badge-neutral" title="Also listed in EDDN prohibitedCommodities">EDDN Prohibited ✓</span>` : ""}
+              <a href="${inaraSell}" target="_blank" rel="noopener noreferrer" class="ext-link">INARA ↗</a>
+              <a href="${spanshSell}" target="_blank" rel="noopener noreferrer" class="ext-link">Spansh ↗</a>
+            </div>
+          </div>
+
+          <!-- BUY -> SELL Two-Box Tactical Flow -->
+          <div class="smuggle-flow">
+            <!-- BUY SOURCE BOX -->
+            <div class="leg-box">
+              <div class="leg-head">
+                <div class="leg-meta-row">
+                  <span class="leg-label" style="color:var(--blue-text)">FROM · BUY SUPPLY</span>
+                  ${b ? `<span class="leg-ext-links">
+                    <a href="${inaraBuy}" target="_blank" rel="noopener noreferrer">INARA ↗</a>
+                    <span style="color:#3c485b">·</span>
+                    <a href="${spanshBuy}" target="_blank" rel="noopener noreferrer">Spansh ↗</a>
+                  </span>` : ""}
+                </div>
+                <div class="leg-sys-row">
+                  ${b ? `<button type="button" data-copy-sys="${escapeHtml(b.sysName)}" class="leg-sys-btn" title="Copy Buy System">${escapeHtml(b.sysName)}<span class="leg-sys-copy">❐</span></button>` : `<span style="font-size:12px;color:var(--muted)">No supply matched</span>`}
+                </div>
+              </div>
+              ${b ? `
+                <div class="station-tags">
+                  <span class="leg-station-name">${escapeHtml(b.stName)}</span>
+                  <span class="badge badge-neutral">${escapeHtml(b.stType)}</span>
+                  <span class="badge badge-blue mono">${padLabel(b.padCode)}</span>
+                  <span class="badge ${isCriminalGovName(b.ownerGov) ? "badge-criminal" : "badge-neutral"}">${escapeHtml(b.ownerGov)}</span>
+                </div>
+                <div class="leg-kv-grid mono tabular-nums">
+                  <span class="leg-k">Buy</span><span class="leg-v" style="color:var(--blue-soft)">${escapeHtml(good.name)}</span>
+                  <span class="leg-k">Buy Price</span><span class="leg-v">${b.buyPrice.toLocaleString()} Cr</span>
+                  <span class="leg-k">Supply</span><span class="leg-v">${b.supply.toLocaleString()} t</span>
+                  <span class="leg-k">Station Dist.</span><span class="leg-v">${b.distLs.toLocaleString()} ls · <span class="${buyAgo.cls}" title="${escapeHtml(buyAgo.utc)} / ${escapeHtml(buyAgo.local)}">${escapeHtml(buyAgo.rel)}</span></span>
+                </div>
+              ` : `<div style="font-size:12px;color:var(--muted);padding:8px 0;">No supply station satisfies current pad/arrival filters.</div>`}
+            </div>
+
+            <!-- CENTER HOP CONNECTOR -->
+            <div class="flow-connector">
+              <span class="flow-arrow-pill mono tabular-nums">${b ? `${b.hopDist.toFixed(1)} ly` : "—"}</span>
+              <span style="font-size:16px;color:var(--blue-text);font-weight:800;">→</span>
+              <span style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.04em;">Hop</span>
+            </div>
+
+            <!-- SELL TARGET BOX (Highlighted) -->
+            <div class="leg-box sell-leg">
+              <div class="leg-head">
+                <div class="leg-meta-row">
+                  <span class="leg-label" style="color:#cbb37d;font-weight:600;">TO · BLACK MARKET SELL</span>
+                  <span class="leg-ext-links">
+                    <a href="${inaraSell}" target="_blank" rel="noopener noreferrer">INARA ↗</a>
+                    <span style="color:#3c485b">·</span>
+                    <a href="${spanshSell}" target="_blank" rel="noopener noreferrer">Spansh ↗</a>
+                  </span>
+                </div>
+                <div class="leg-sys-row">
+                  <button type="button" data-copy-sys="${escapeHtml(r.sysName)}" class="leg-sys-btn" title="Copy Sell System">${escapeHtml(r.sysName)}<span class="leg-sys-copy">❐</span></button>
+                </div>
+              </div>
+              <div class="station-tags">
+                <span class="leg-station-name">${escapeHtml(r.stName)}</span>
+                <span class="badge badge-neutral">${escapeHtml(r.stType)}</span>
+                <span class="badge badge-blue mono">${padLabel(r.padCode)}</span>
+              </div>
+              <div class="station-tags">
+                <span class="badge ${r.isDelaine && effDelaine > 0 ? "badge-green" : "badge-neutral"}" title="System Powerplay Faction (${escapeHtml(r.powerState)})">${escapeHtml(r.power)}</span>
+                <span class="badge badge-neutral">${escapeHtml(r.ownerGov)}</span>
+                ${r.ownerStates.map(st => `<span class="badge badge-blue">${escapeHtml(st)}</span>`).join("")}
+              </div>
+              <div class="leg-kv-grid mono tabular-nums">
+                <span class="leg-k">Sell</span><span class="leg-v" style="color:#d6c394;font-weight:500;">${escapeHtml(good.name)}</span>
+                <span class="leg-k">Est. Black Market</span><span class="leg-v" style="color:#d6c394;font-weight:600;">~${r.estBm.toLocaleString()} Cr</span>
+                <span class="leg-k">Station Dist.</span><span class="leg-v">${r.distLs.toLocaleString()} ls · <span class="${stAgo.cls}" title="${escapeHtml(stAgo.utc)} / ${escapeHtml(stAgo.local)}">${escapeHtml(stAgo.rel)}</span></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Rule Explanation + Switch Buy Source Toggle -->
+          <div class="smuggle-rule-bar">
+            <span>${escapeHtml(r.ruleText)}</span>
+            ${r.rankedBuys.length > 1 ? `<button type="button" class="link-btn accent" data-toggle-alt="${escapeHtml(r.sellKey)}">Switch Buy Source (${r.rankedBuys.length} available) ${drawerOpen ? "▴" : "▾"}</button>` : ""}
+          </div>
+
+          <!-- Expandable Alternative Buy Sources -->
+          ${r.rankedBuys.length > 1 ? `
+            <div class="alt-buys-drawer ${drawerOpen ? "open" : ""}">
+              <div style="font-size:11px;font-weight:700;color:var(--blue-text);text-transform:uppercase;">Select Buy Source for ${escapeHtml(r.sysName)} (${escapeHtml(r.stName)})</div>
+              ${r.rankedBuys.map(ab => {
+                const isSel = b && ab.buyKey === b.buyKey;
+                return `
+                  <div class="alt-buy-row ${isSel ? "is-selected" : ""}">
+                    <div class="station-tags">
+                      <strong>${escapeHtml(ab.sysName)}</strong> · <span>${escapeHtml(ab.stName)}</span>
+                      <span class="badge badge-neutral">${escapeHtml(ab.stType)}</span>
+                      <span class="badge badge-blue mono">${padLabel(ab.padCode)}</span>
+                      <span class="badge ${isCriminalGovName(ab.ownerGov) ? "badge-criminal" : "badge-neutral"}">${escapeHtml(ab.ownerGov)}</span>
+                    </div>
+                    <div class="station-tags mono tabular-nums">
+                      <span style="color:var(--blue-soft);font-weight:700;">${ab.buyPrice.toLocaleString()} Cr</span>
+                      <span>· ${ab.supply.toLocaleString()} t</span>
+                      <span>· Hop ${ab.hopDist.toFixed(1)} ly</span>
+                      <span>· ${ab.distLs.toLocaleString()} ls</span>
+                      <button type="button" class="btn-preset ${isSel ? "primary" : ""}" style="padding:3px 8px;" data-pick-buy-sell="${escapeHtml(r.sellKey)}" data-pick-buy-key="${escapeHtml(ab.buyKey)}">
+                        ${isSel ? "Selected" : "Use"}
+                      </button>
+                    </div>
+                  </div>`;
+              }).join("")}
+            </div>` : ""}
+        </div>
+
+        <!-- RIGHT METRICS RAIL (Route Distance & Profit Summary) -->
+        <aside class="smuggle-metrics mono tabular-nums">
+          <div class="metrics-upper">
+            <div class="metric-row">
+              <span class="metric-k">Route Hop</span>
+              <span class="metric-v" style="color:var(--blue-soft);font-size:14px;">${b ? `${b.hopDist.toFixed(1)} ly` : "—"}</span>
+            </div>
+            <div class="metric-row">
+              <span class="metric-k">Sell from Ref</span>
+              <span class="metric-v">${r.dist.toFixed(1)} ly</span>
+            </div>
+            <div class="metric-row">
+              <span class="metric-k">Buy from Ref</span>
+              <span class="metric-v">${b ? `${b.dist.toFixed(1)} ly` : "—"}</span>
+            </div>
+            <div class="metric-row">
+              <span class="metric-k">Updated (B / S)</span>
+              <span class="metric-v">${buyAgo ? `<span class="${buyAgo.cls}" title="Buy: ${escapeHtml(buyAgo.utc)}">${escapeHtml(buyAgo.rel)}</span>` : "—"} / <span class="${stAgo.cls}" title="Sell: ${escapeHtml(stAgo.utc)}">${escapeHtml(stAgo.rel)}</span></span>
+            </div>
+          </div>
+
+          <div class="metrics-profit">
+            <div class="metric-row">
+              <span class="metric-k">Est. Profit / Unit</span>
+              <span class="profit-hero ${r.estProfit < 0 ? "is-negative" : ""}">${r.estProfit >= 0 ? "+" : ""}${r.estProfit.toLocaleString()} Cr</span>
+            </div>
+            <div class="metric-row">
+              <span class="metric-k">Trip (${cargoCap}t)</span>
+              <span class="metric-v" style="color:var(--text);">${tripProfit >= 0 ? "" : "-"}${Math.abs(tripProfit).toLocaleString()} Cr</span>
+            </div>
+            <div class="metric-row">
+              <span class="metric-k">Margin</span>
+              <span class="metric-v" style="color:${r.marginPct >= 0 ? "var(--success)" : "var(--danger-text)"};">${r.marginPct >= 0 ? "+" : ""}${r.marginPct}%</span>
+            </div>
+          </div>
+        </aside>
+      </article>`;
+  }).join("");
+
+  if (paired.length > igState.sellVisible) {
     sellMoreBtn.style.display = "block";
-    sellMoreBtn.textContent = `Load more sell targets (${igState.sellVisible} / ${sells.length.toLocaleString()})`;
+    sellMoreBtn.textContent = `Load more smuggling routes (${igState.sellVisible.toLocaleString()} / ${paired.length.toLocaleString()})`;
   } else {
     sellMoreBtn.style.display = "none";
   }
@@ -1170,10 +1280,35 @@ function bindEvents() {
 
   document.getElementById("igSearchBtn").addEventListener("click", executeIllegalSearch);
   document.getElementById("igEditBtn").addEventListener("click", backToIllegalForm);
-  document.getElementById("buySort").addEventListener("change", (e) => { igState.buySort = e.target.value; renderIllegalResults(); });
+  document.getElementById("igBuyMode").addEventListener("change", (e) => {
+    igState.buyMode = e.target.value;
+    igState.selectedBuyOverride = {};
+    renderIllegalResults();
+  });
+  document.getElementById("igCargoCap").addEventListener("input", (e) => {
+    igState.cargoCap = Math.max(1, Math.min(2000, Number(e.target.value) || 256));
+    renderIllegalResults();
+  });
   document.getElementById("sellSort").addEventListener("change", (e) => { igState.sellSort = e.target.value; renderIllegalResults(); });
-  document.getElementById("buyLoadMoreBtn").addEventListener("click", () => { igState.buyVisible += ROUTE_PAGE_SIZE; renderIllegalResults(); });
   document.getElementById("sellLoadMoreBtn").addEventListener("click", () => { igState.sellVisible += ROUTE_PAGE_SIZE; renderIllegalResults(); });
+
+  // Switch Buy Source drawer toggle & selection
+  document.getElementById("sellCentricRouteList").addEventListener("click", (e) => {
+    const toggleBtn = e.target.closest("[data-toggle-alt]");
+    if (toggleBtn) {
+      const key = toggleBtn.getAttribute("data-toggle-alt");
+      igState.openDrawers.has(key) ? igState.openDrawers.delete(key) : igState.openDrawers.add(key);
+      renderIllegalResults();
+      return;
+    }
+    const pickBtn = e.target.closest("[data-pick-buy-sell]");
+    if (pickBtn) {
+      const sellKey = pickBtn.getAttribute("data-pick-buy-sell");
+      const buyKey = pickBtn.getAttribute("data-pick-buy-key");
+      igState.selectedBuyOverride[sellKey] = buyKey;
+      renderIllegalResults();
+    }
+  });
 
   // Tab 2: Systems Form Controls
   bindAutocomplete("refSystem", "refSuggestions", (val) => { sysState.refSystem = val; });

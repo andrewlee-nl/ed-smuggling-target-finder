@@ -82,14 +82,16 @@ export function decodeStateMask(mask, stateDict) {
 // Supply tuple layout:
 // [0:sysName, 1:x, 2:y, 3:z, 4:stName, 5:stTypeId, 6:padCode,
 //  7:distLs, 8:ownerGovId, 9:buyPrice, 10:supply, 11:mktTs, 12:id64]
-export function searchBuyLocations(supplyData, refLookup, filters) {
+export function searchBuyLocations(supplyData, refLookup, filters, radiusOverride = 0) {
   const refKey = (filters.refSystem || "").trim().toLowerCase();
   const refSys = refLookup.get(refKey);
   const rx = refSys ? refSys[2] : 0;
   const ry = refSys ? refSys[3] : 0;
   const rz = refSys ? refSys[4] : 0;
 
-  const maxRadius = Math.max(1, Math.min(1000, Number(filters.maxRadius) || 250));
+  const baseRadius = Math.max(1, Math.min(1000, Number(filters.maxRadius) || 250));
+  const maxRadius = radiusOverride > 0 ? radiusOverride : baseRadius;
+  const useRadiusCap = maxRadius < 99999;
   const maxRadiusSq = maxRadius * maxRadius;
   const minPadCode = Number(filters.minPadCode) || 0;
   const maxDistLs = Number(filters.maxDistLs) || 0;
@@ -102,20 +104,26 @@ export function searchBuyLocations(supplyData, refLookup, filters) {
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     const dx = r[1] - rx;
-    if (dx > maxRadius || dx < -maxRadius) continue;
     const dy = r[2] - ry;
-    if (dy > maxRadius || dy < -maxRadius) continue;
     const dz = r[3] - rz;
-    if (dz > maxRadius || dz < -maxRadius) continue;
+    if (useRadiusCap) {
+      if (dx > maxRadius || dx < -maxRadius) continue;
+      if (dy > maxRadius || dy < -maxRadius) continue;
+      if (dz > maxRadius || dz < -maxRadius) continue;
+    }
 
     const distSq = dx * dx + dy * dy + dz * dz;
-    if (distSq > maxRadiusSq) continue;
+    if (useRadiusCap && distSq > maxRadiusSq) continue;
 
     if (minPadCode > 0 && r[6] < minPadCode) continue;
     if (maxDistLs > 0 && r[7] > maxDistLs) continue;
 
     out.push({
+      buyKey: `${r[12] || r[0]}|${r[4]}`,
       sysName: r[0],
+      x: r[1],
+      y: r[2],
+      z: r[3],
       dist: Math.sqrt(distSq),
       stName: r[4],
       stType: stTypeDict[r[5]] || "Station",
@@ -135,6 +143,94 @@ export function searchBuyLocations(supplyData, refLookup, filters) {
     if (sortBy === "supply") return b.supply - a.supply || a.dist - b.dist;
     return a.dist - b.dist || a.buyPrice - b.buyPrice;
   });
+
+  return out;
+}
+
+// Fast spatial-hashed pairing of best Buy sources per Sell Target
+export function pairSellCentricRoutes(sellTargets, buyPool, good, buyMode = "nearest", settings, maxAltBuys = 6) {
+  const pool = buyPool || [];
+  const cellSize = 50;
+  let grid = null;
+  let cheapestPool = null;
+
+  if (pool.length > 0) {
+    if (buyMode === "cheapest") {
+      cheapestPool = [...pool]
+        .sort((a, b) => a.buyPrice - b.buyPrice || a.dist - b.dist)
+        .slice(0, 150);
+    } else {
+      grid = new Map();
+      for (let i = 0; i < pool.length; i++) {
+        const b = pool[i];
+        const key = `${Math.floor(b.x / cellSize)},${Math.floor(b.y / cellSize)},${Math.floor(b.z / cellSize)}`;
+        let bucket = grid.get(key);
+        if (!bucket) {
+          bucket = [];
+          grid.set(key, bucket);
+        }
+        bucket.push(b);
+      }
+    }
+  }
+
+  const out = [];
+  for (let i = 0; i < sellTargets.length; i++) {
+    const s = sellTargets[i];
+    if (settings.hideSuppressedPP && s.ppSuppressed) continue;
+
+    const estBm = calcEstBmPrice(good.avgSell, s.tierKey, s.isDelaine, settings);
+    let candidates = [];
+
+    if (pool.length > 0) {
+      if (buyMode === "cheapest") {
+        candidates = cheapestPool;
+      } else {
+        const cx = Math.floor(s.x / cellSize);
+        const cy = Math.floor(s.y / cellSize);
+        const cz = Math.floor(s.z / cellSize);
+        for (let r = 1; r <= 2; r++) {
+          candidates = [];
+          for (let dx = -r; dx <= r; dx++) {
+            for (let dy = -r; dy <= r; dy++) {
+              for (let dz = -r; dz <= r; dz++) {
+                const bucket = grid.get(`${cx + dx},${cy + dy},${cz + dz}`);
+                if (bucket) {
+                  for (let k = 0; k < bucket.length; k++) candidates.push(bucket[k]);
+                }
+              }
+            }
+          }
+          if (candidates.length >= maxAltBuys) break;
+        }
+        if (candidates.length < maxAltBuys) candidates = pool;
+      }
+    }
+
+    const rankedBuys = candidates.map(b => {
+      const dx = b.x - s.x;
+      const dy = b.y - s.y;
+      const dz = b.z - s.z;
+      return {
+        ...b,
+        hopDist: Math.sqrt(dx * dx + dy * dy + dz * dz)
+      };
+    });
+
+    if (buyMode === "cheapest") {
+      rankedBuys.sort((a, b) => a.buyPrice - b.buyPrice || a.hopDist - b.hopDist);
+    } else {
+      rankedBuys.sort((a, b) => a.hopDist - b.hopDist || a.buyPrice - b.buyPrice);
+    }
+
+    const topBuys = rankedBuys.slice(0, maxAltBuys);
+    out.push({
+      ...s,
+      sellKey: `${good.symbol}|${s.id64 || s.sysName}|${s.stName}`,
+      estBm,
+      rankedBuys: topBuys
+    });
+  }
 
   return out;
 }
@@ -248,6 +344,9 @@ export function searchBlackMarketSellTargets(dataset, refLookup, good, filters, 
       results.push({
         id64: s[0],
         sysName: s[1],
+        x: s[2],
+        y: s[3],
+        z: s[4],
         dist,
         secName,
         tierKey: ruleMatch.tierKey,

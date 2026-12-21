@@ -32,11 +32,11 @@
         </div>
       </div>
 
-      <!-- Unified 2-Tab Bar: ILLEGAL GOODS leftmost default, SYSTEMS second -->
+      <!-- Unified 2-Tab Bar -->
       <div class="tab-bar">
         <div class="tab-group">
-          <button id="tabIllegalBtn" type="button" class="tab-btn active">ILLEGAL GOODS</button>
-          <button id="tabSystemsBtn" type="button" class="tab-btn">BLACK MARKET (CROSS-STATION)</button>
+          <button id="tabIllegalBtn" type="button" class="tab-btn active">BLACK MARKET TRADE ROUTE</button>
+          <button id="tabSystemsBtn" type="button" class="tab-btn">BLACK MARKET STATION</button>
         </div>
         <div class="dump-meta">
           <span id="dumpDot" class="status-dot"></span>
@@ -153,7 +153,7 @@
           <!-- Prominent SEARCH Button (above SELECT AN ILLEGAL COMMODITY) -->
           <div style="padding:2px 0;">
             <button id="igSearchBtn" type="button" class="btn-search-cta">
-              <span>SEARCH BUY &amp; BLACK MARKET TARGETS</span>
+              <span>SEARCH BLACK MARKET TRADE ROUTE</span>
               <span id="igSearchCtaPill" class="cta-pill">Imperial Slaves</span>
             </button>
           </div>
@@ -190,59 +190,40 @@
         </div>
       </section>
 
-      <!-- ILLEGAL RESULTS-ONLY VIEW (Hidden until SEARCH) -->
+      <!-- ILLEGAL RESULTS-ONLY VIEW (Sell-Target-Centric Trade Routes) -->
       <section id="illegalResultsView" style="display:none;flex-direction:column;gap:12px;">
         <div class="results-toolbar">
           <div class="results-toolbar-left" id="igResultsSummary"></div>
           <div class="results-toolbar-right">
+            <div style="display:flex;align-items:center;gap:6px;font-size:12px;">
+              <label style="color:var(--muted);" for="igBuyMode">Buy Pairing:</label>
+              <select id="igBuyMode" class="input-select compact" style="width:auto;">
+                <option value="nearest">Nearest to Sell Target</option>
+                <option value="cheapest">Lowest Buy Price</option>
+              </select>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;font-size:12px;">
+              <label style="color:var(--muted);" for="igCargoCap">Cargo:</label>
+              <input id="igCargoCap" type="number" min="1" max="2000" value="256" class="input-text mono tabular-nums" style="width:68px;padding:4px 7px;font-size:12px;text-align:right;" />
+              <span style="color:var(--muted);">t</span>
+            </div>
+            <select id="sellSort" class="input-select compact" style="width:auto;">
+              <option value="profit">Sort: Highest Est. Profit / t</option>
+              <option value="distance">Sort: Nearest Sell Target</option>
+              <option value="hop">Sort: Shortest Route Hop</option>
+              <option value="updated">Sort: Latest Update</option>
+            </select>
             <button id="igEditBtn" type="button" class="btn-edit-search">← Edit Conditions / Choose Another Good</button>
           </div>
         </div>
 
         <div id="igSupplyLoading" class="loading-bar" style="display:none;">
           <div class="spinner"></div>
-          <span>Loading supply stations for selected commodity...</span>
+          <span>Loading supply stations &amp; pairing smuggling trade routes...</span>
         </div>
 
-        <div class="grid-2">
-          <!-- BUY Column -->
-          <div class="route-col">
-            <div class="route-col-head">
-              <div>
-                <div class="route-col-title" style="color:var(--blue-text)">WHERE TO BUY (SUPPLY) <span id="buyCount" class="mono"></span></div>
-                <div style="font-size:12px;color:var(--muted);">Markets with stock &gt; 0 within radius</div>
-              </div>
-              <select id="buySort" class="input-select compact" style="width:auto;">
-                <option value="distance">Sort: Nearest</option>
-                <option value="price">Sort: Lowest Buy</option>
-                <option value="supply">Sort: Highest Supply</option>
-              </select>
-            </div>
-            <div id="buyList" class="route-list"></div>
-            <div style="padding:0 10px 10px;">
-              <button id="buyLoadMoreBtn" type="button" class="btn-load-more" style="display:none;"></button>
-            </div>
-          </div>
-
-          <!-- SELL Column -->
-          <div class="route-col">
-            <div class="route-col-head">
-              <div>
-                <div class="route-col-title" style="color:#fde68a">WHERE TO SELL (BLACK MARKET · RULE-BASED) <span id="sellCount" class="mono"></span></div>
-                <div style="font-size:12px;color:var(--muted);">Evaluated by Law &amp; Disorder spawn rules</div>
-              </div>
-              <select id="sellSort" class="input-select compact" style="width:auto;">
-                <option value="profit">Sort: Highest Est. Profit</option>
-                <option value="distance">Sort: Nearest</option>
-                <option value="updated">Sort: Latest Update</option>
-              </select>
-            </div>
-            <div id="sellList" class="route-list"></div>
-            <div style="padding:0 10px 10px;">
-              <button id="sellLoadMoreBtn" type="button" class="btn-load-more" style="display:none;"></button>
-            </div>
-          </div>
-        </div>
+        <div id="sellCentricRouteList" style="display:flex;flex-direction:column;gap:18px;"></div>
+        <button id="sellLoadMoreBtn" type="button" class="btn-load-more" style="display:none;"></button>
       </section>
     </main>
 
@@ -441,14 +422,41 @@
           </div>
         </div>
 
-        <div id="resultsList" style="display:flex;flex-direction:column;gap:10px;"></div>
+        <div id="resultsList" style="display:flex;flex-direction:column;gap:16px;"></div>
         <button id="loadMoreBtn" type="button" class="btn-load-more" style="display:none;"></button>
       </section>
     </main>
 
+    <!-- Footer / Deployment & Attribution Info -->
     <footer class="app-footer">
-      <span>Data source: Spansh (EDDN community data) · Updated daily</span>
-      <span id="footerCount" class="tabular-nums"></span>
+      <div class="footer-row">
+        <div class="footer-meta">
+          <strong style="color:var(--text);">ED Smuggling Target Finder</strong>
+          <span class="footer-sep">·</span>
+          <span>Hosted on GitHub Pages</span>
+          <span class="footer-sep">·</span>
+          <span>Data: <a href="https://spansh.co.uk/" target="_blank" rel="noopener noreferrer" style="color:var(--text-soft);">Spansh</a> / EDDN (synced every 12h)</span>
+          <span class="footer-sep">·</span>
+          <span id="footerCount" class="mono tabular-nums" style="color:var(--text-soft);"></span>
+        </div>
+        <div class="footer-links">
+          <a href="https://github.com/andrewlee-nl/ed-smuggling-target-finder" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+          <a href="https://github.com/andrewlee-nl/ed-smuggling-target-finder/issues" target="_blank" rel="noopener noreferrer">Issues ↗</a>
+          <span>MIT License</span>
+        </div>
+      </div>
+      <div class="footer-row">
+        <div class="footer-disclaimer">
+          Unofficial Elite Dangerous community tool. Not affiliated with or endorsed by Frontier Developments plc.
+          Elite Dangerous and all related trademarks are property of Frontier Developments plc.
+        </div>
+        <div class="powered-pill" title="Built with Google Antigravity">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3z"></path>
+          </svg>
+          <span>Powered by <strong>Google Antigravity</strong></span>
+        </div>
+      </div>
     </footer>
   </div>
 
