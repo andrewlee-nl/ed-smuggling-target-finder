@@ -9,6 +9,7 @@ site/data/index.json
 site/data/index.json.tmp
 site/data/goods_summary.json
 site/data/goods_summary.json.tmp
+site/data/meta.json
 site/data/supply/
 
 # OS / Editor

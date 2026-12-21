@@ -2,8 +2,9 @@ name: Daily Data Update & Deploy GitHub Pages
 
 on:
   schedule:
-    # Runs daily at 04:00 UTC (13:00 KST) after Spansh nightly dump
-    - cron: "0 4 * * *"
+    # Checks every 12 hours: 05:00 UTC (14:00 KST) & 17:00 UTC (02:00 KST)
+    # Only downloads & rebuilds if Spansh ETag / Last-Modified actually changed!
+    - cron: "0 5,17 * * *"
   workflow_dispatch:
   push:
     branches:
@@ -30,11 +31,57 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Determine whether full Spansh ETL rebuild is required
+      - name: Check Spansh dump ETag & decide build mode
         id: check
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          set -e
+          SPANSH_URL="https://downloads.spansh.co.uk/galaxy_populated.json.gz"
+          BASE_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data"
+          mkdir -p site/data/supply
+
+          # Fetch Spansh HEAD headers (0-byte body)
+          HEADERS=$(curl -fsSI -A "ed-smuggling-target-finder/2.0" "$SPANSH_URL" || true)
+          REMOTE_ETAG=$(printf '%s\n' "$HEADERS" | grep -i '^etag:' | head -n1 | cut -d':' -f2- | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          REMOTE_MOD=$(printf '%s\n' "$HEADERS" | grep -i '^last-modified:' | head -n1 | cut -d':' -f2- | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          echo "Spansh remote ETag: ${REMOTE_ETAG:-unknown}"
+          echo "Spansh remote Last-Modified: ${REMOTE_MOD:-unknown}"
+          echo "remote_etag=${REMOTE_ETAG}" >> "$GITHUB_OUTPUT"
+          echo "remote_mod=${REMOTE_MOD}" >> "$GITHUB_OUTPUT"
+
+          # Fetch live meta.json if already deployed
+          LIVE_ETAG=""
+          LIVE_MOD=""
+          if curl -fsSL "$BASE_URL/meta.json" -o /tmp/live_meta.json 2>/dev/null; then
+            LIVE_ETAG=$(python3 -c "import json; d=json.load(open('/tmp/live_meta.json')); print(d.get('sourceEtag',''))" 2>/dev/null || true)
+            LIVE_MOD=$(python3 -c "import json; d=json.load(open('/tmp/live_meta.json')); print(d.get('sourceLastModified',''))" 2>/dev/null || true)
+          fi
+          echo "Live deployed ETag: ${LIVE_ETAG:-none}"
+
+          # Case 1: Scheduled 12-hour check -> skip entirely if Spansh dump has NOT changed
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            if [ -n "$REMOTE_ETAG" ] && [ "$REMOTE_ETAG" = "$LIVE_ETAG" ]; then
+              echo "Spansh dump unchanged (ETag match). Skipping download, ETL, and deploy."
+              echo "skip_all=true" >> "$GITHUB_OUTPUT"
+              echo "rebuild=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ -z "$REMOTE_ETAG" ] && [ -n "$REMOTE_MOD" ] && [ "$REMOTE_MOD" = "$LIVE_MOD" ]; then
+              echo "Spansh dump unchanged (Last-Modified match). Skipping download, ETL, and deploy."
+              echo "skip_all=true" >> "$GITHUB_OUTPUT"
+              echo "rebuild=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "New Spansh dump detected! Proceeding with full ETL rebuild."
+            echo "skip_all=false" >> "$GITHUB_OUTPUT"
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "skip_all=false" >> "$GITHUB_OUTPUT"
+
+          # Case 2: Manual trigger or ETL script changed -> full rebuild
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "rebuild=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -42,9 +89,8 @@ jobs:
             echo "rebuild=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          BASE_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data"
-          echo "Trying fast reuse of live index & illegal goods supply from: $BASE_URL"
-          mkdir -p site/data/supply
+
+          # Case 3: UI-only push -> fast reuse of live data files
           if curl -fsSL --compressed "$BASE_URL/index.json" -o site/data/index.json && \
              curl -fsSL --compressed "$BASE_URL/goods_summary.json" -o site/data/goods_summary.json && \
              [ -s site/data/index.json ] && [ -s site/data/goods_summary.json ]; then
@@ -57,36 +103,65 @@ jobs:
               fi
             done
             if [ "$ALL_OK" = "1" ]; then
-              echo "Fast reuse succeeded! Skipping 12-minute full Spansh ETL for UI-only push."
+              echo "Fast reuse succeeded! Skipping full Spansh ETL for UI-only push."
               echo "rebuild=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
+
           echo "Live v2 data not fully available yet; running full ETL."
           echo "rebuild=true" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
-        if: steps.check.outputs.rebuild == 'true'
+        if: steps.check.outputs.skip_all != 'true' && steps.check.outputs.rebuild == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
       - name: Install ETL dependencies
-        if: steps.check.outputs.rebuild == 'true'
+        if: steps.check.outputs.skip_all != 'true' && steps.check.outputs.rebuild == 'true'
         run: pip install -r scripts/requirements.txt
 
       - name: Build compact Spansh galaxy index & illegal goods supply
-        if: steps.check.outputs.rebuild == 'true'
+        if: steps.check.outputs.skip_all != 'true' && steps.check.outputs.rebuild == 'true'
         run: python scripts/build_data.py --output site/data/index.json
 
+      - name: Write dump metadata (meta.json)
+        if: steps.check.outputs.skip_all != 'true'
+        shell: bash
+        env:
+          REMOTE_ETAG: ${{ steps.check.outputs.remote_etag }}
+          REMOTE_MOD: ${{ steps.check.outputs.remote_mod }}
+          REBUILD: ${{ steps.check.outputs.rebuild }}
+        run: |
+          python3 - <<'PY'
+          import json, os, datetime as dt
+          from pathlib import Path
+          meta_path = Path("site/data/meta.json")
+          # On fast UI-only reuse, preserve live meta.json if available; else record current Spansh headers
+          if os.environ.get("REBUILD") == "false" and Path("/tmp/live_meta.json").exists():
+              meta_path.write_text(Path("/tmp/live_meta.json").read_text(encoding="utf-8"), encoding="utf-8")
+          else:
+              payload = {
+                  "checkedAt": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+                  "sourceEtag": os.environ.get("REMOTE_ETAG", ""),
+                  "sourceLastModified": os.environ.get("REMOTE_MOD", "")
+              }
+              meta_path.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+          print("Wrote site/data/meta.json:", meta_path.read_text(encoding="utf-8"))
+          PY
+
       - name: Setup GitHub Pages
+        if: steps.check.outputs.skip_all != 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload site artifact
+        if: steps.check.outputs.skip_all != 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: "site"
 
       - name: Deploy to GitHub Pages
+        if: steps.check.outputs.skip_all != 'true'
         id: deployment
         uses: actions/deploy-pages@v4
