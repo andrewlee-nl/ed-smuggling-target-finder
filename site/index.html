@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -15,31 +15,29 @@
         <div class="brand">
           <span class="brand-badge">ED</span>
           <div>
-            <h1 class="brand-title">
-              <span class="accent" data-i18n="appTitleAccent">SMUGGLING TARGET</span>
-              <span data-i18n="appTitleRest">FINDER</span>
-            </h1>
-            <p class="brand-sub" data-i18n="appSubtitle">항성계 내 정거장 소유권 · 팩션 상태 · 파워플레이 복합 검색</p>
+            <h1 class="brand-title"><span class="accent">SMUGGLING TARGET</span> FINDER</h1>
+            <p class="brand-sub">Illegal goods sourcing, Law &amp; Disorder rule-based Black Market &amp; cross-station star system finder</p>
           </div>
         </div>
 
         <div class="header-actions">
-          <button id="presetCriminalBtn" type="button" class="btn-preset primary" data-i18n="presetCriminalCombo">
-            프리셋: Criminal + Non-Criminal 스타포트
+          <!-- KOR temporarily disabled -->
+          <span class="lang-pill" title="Korean UI is temporarily disabled">ENG ONLY</span>
+          <button id="openSettingsBtn" type="button" class="icon-btn" title="Settings (Black Market Multipliers & Rules)" aria-label="Settings">
+            <svg viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
           </button>
-          <button id="resetBtn" type="button" class="btn-preset" data-i18n="btnReset">초기화</button>
-
-          <!-- KOR / ENG Switcher -->
-          <div class="seg-group" aria-label="Language">
-            <button id="langKoBtn" type="button" class="seg-btn active">KOR</button>
-            <button id="langEnBtn" type="button" class="seg-btn">ENG</button>
-          </div>
         </div>
       </div>
 
-      <!-- Single Tab Bar -->
+      <!-- Unified 2-Tab Bar: ILLEGAL GOODS leftmost default, SYSTEMS second -->
       <div class="tab-bar">
-        <button type="button" class="tab-active" data-i18n="tabMain">SYSTEMS (CROSS-STATION)</button>
+        <div class="tab-group">
+          <button id="tabIllegalBtn" type="button" class="tab-btn active">ILLEGAL GOODS</button>
+          <button id="tabSystemsBtn" type="button" class="tab-btn">BLACK MARKET (CROSS-STATION)</button>
+        </div>
         <div class="dump-meta">
           <span id="dumpDot" class="status-dot"></span>
           <span id="dumpMetaText" class="tabular-nums">Spansh Daily Dump</span>
@@ -49,230 +47,485 @@
       <!-- Always-Excluded Types Strip -->
       <div class="exclusion-bar">
         <div class="exclusion-items">
-          <strong style="color:var(--text)" data-i18n="excludedTitle">기본 제외 항목:</strong>
+          <strong style="color:var(--text)">Always Excluded:</strong>
           <span class="exclusion-tag">Odyssey Settlement</span>
           <span class="exclusion-tag">Installation</span>
           <span class="exclusion-tag">Drake-Class Carrier</span>
           <span class="exclusion-tag">Space / Planetary Construction Depot</span>
         </div>
+        <span style="color:var(--blue-soft);font-weight:600;">Sell Targets: Law &amp; Disorder Spawn Rules</span>
       </div>
 
-      <!-- Local Sample Notice (only shown if index.json is absent) -->
-      <div id="sampleNotice" class="notice-banner" data-i18n="sampleNotice"></div>
+      <!-- Local Sample Notice -->
+      <div id="sampleNotice" class="notice-banner">
+        Showing built-in sample data for local preview. Once deployed on GitHub Pages, GitHub Actions builds and updates the full Spansh dataset daily.
+      </div>
     </header>
 
     <!-- Loading Indicator -->
     <div id="loadingBar" class="loading-bar">
       <div class="spinner"></div>
-      <span id="loadingText">Loading...</span>
+      <span id="loadingText">Loading galaxy system index...</span>
     </div>
 
-    <!-- Search Form Panel -->
-    <section class="form-panel">
-      <div class="form-body">
+    <!-- ====================================================== -->
+    <!-- TAB 1: ILLEGAL GOODS (DEFAULT)                         -->
+    <!-- ====================================================== -->
+    <main id="viewIllegal" style="display:flex;flex-direction:column;gap:14px;">
 
-        <!-- BLOCK 1: Reference System, Max Radius, Planetary Toggle, Data Age -->
-        <div class="sub-card">
-          <div class="props-grid">
-            <div class="field prop-cell">
-              <label for="refSystem" class="field-label" data-i18n="labelRefSystem">Near star system (기준 항성계)</label>
-              <input id="refSystem" type="text" autocomplete="off" class="input-text" />
-              <div id="refSuggestions" class="autocomplete-box"></div>
-              <div id="refWarn" style="display:none;font-size:12px;color:var(--warning);"></div>
-            </div>
-
-            <div class="field prop-cell">
-              <div class="field-label-row">
-                <label for="maxRadiusInput" class="field-label" data-i18n="labelMaxRadius">Max distance (최대 1,000 ly)</label>
-                <span id="radiusLabel" class="mono tabular-nums" style="font-size:12px;font-weight:700;color:var(--blue-soft);">250 ly</span>
+      <!-- ILLEGAL FORM + CATALOG VIEW (Hidden on SEARCH) -->
+      <section id="illegalFormView" class="form-panel">
+        <div class="form-body">
+          <div class="sub-card">
+            <div class="props-grid">
+              <!-- Reference System -->
+              <div class="field prop-cell">
+                <label for="igRefSystem" class="field-label">Current / Reference Star System</label>
+                <input id="igRefSystem" type="text" autocomplete="off" placeholder="e.g., Sol, Naunin, Shinrarta Dezhra..." class="input-text" />
+                <div id="igRefSuggestions" class="autocomplete-box"></div>
+                <div id="igRefWarn" style="display:none;font-size:12px;color:var(--warning);"></div>
               </div>
-              <div class="radius-row">
-                <input id="maxRadiusRange" type="range" min="10" max="1000" step="10" value="250" class="radius-slider" />
-                <div style="display:flex;align-items:center;gap:4px;">
-                  <input id="maxRadiusInput" type="number" min="1" max="1000" value="250" class="input-text mono tabular-nums radius-number" />
-                  <span style="font-size:12px;color:var(--muted);">ly</span>
+
+              <!-- Max Radius -->
+              <div class="field prop-cell">
+                <div class="field-label-row">
+                  <label for="igRadiusInput" class="field-label">Max Search Radius (up to 1,000 ly)</label>
+                  <span id="igRadiusLabel" class="mono tabular-nums" style="font-size:12px;font-weight:700;color:var(--blue-soft);">250 ly</span>
+                </div>
+                <div class="radius-row">
+                  <input id="igRadiusRange" type="range" min="10" max="1000" step="10" value="250" class="radius-slider" />
+                  <div style="display:flex;align-items:center;gap:4px;">
+                    <input id="igRadiusInput" type="number" min="1" max="1000" value="250" class="input-text mono tabular-nums radius-number" />
+                    <span style="font-size:12px;color:var(--muted);">ly</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Target Sell Security -->
+              <div class="field prop-cell">
+                <div class="field-label-row">
+                  <span class="field-label">Target Sell Security (Law &amp; Disorder BM Rules)</span>
+                  <span style="font-size:12px;color:var(--muted);">Rule-based</span>
+                </div>
+                <div id="igSecChips" class="chip-list"></div>
+              </div>
+
+              <!-- Min Pad / Max Arrival / Sell State -->
+              <div class="prop-cell">
+                <div class="mini-grid-3">
+                  <div class="field">
+                    <label for="igMinPad" class="field-label soft">Min. Landing Pad</label>
+                    <select id="igMinPad" class="input-select compact">
+                      <option value="0">Any</option>
+                      <option value="2">Medium+</option>
+                      <option value="3">Large</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="igMaxLs" class="field-label soft">Max Arrival Dist.</label>
+                    <select id="igMaxLs" class="input-select compact">
+                      <option value="0">Any</option>
+                      <option value="500">≤ 500 ls</option>
+                      <option value="1000">≤ 1,000 ls</option>
+                      <option value="2500">≤ 2,500 ls</option>
+                      <option value="5000">≤ 5,000 ls</option>
+                      <option value="10000">≤ 10,000 ls</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="igSellState" class="field-label soft">Sell State Filter</label>
+                    <select id="igSellState" class="input-select compact">
+                      <option value="any">Any (Excl. Lockdown)</option>
+                      <option value="boom_set">Boom / Inv. / Holiday</option>
+                    </select>
+                  </div>
                 </div>
               </div>
             </div>
+          </div>
 
-            <div class="prop-cell" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
-              <div>
-                <div class="inline-box-title" data-i18n="planetaryTitle">Horizons 행성 포트 포함</div>
-                <div class="inline-box-sub" data-i18n="planetarySub">Odyssey 지상 정착지는 항상 제외됨</div>
+          <!-- Compact Settings Summary -->
+          <div class="mult-summary-bar">
+            <span id="multSummaryText" class="mono tabular-nums"></span>
+            <button id="inlineSettingsBtn" type="button" class="link-btn accent">Edit Multipliers in Settings ⚙</button>
+          </div>
+
+          <!-- Illegal Goods Catalog Table -->
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div class="section-head">
+              <h2 class="section-title">SELECT AN ILLEGAL COMMODITY</h2>
+              <div style="display:flex;align-items:center;gap:8px;font-size:12px;">
+                <span style="color:var(--muted)">Category:</span>
+                <div id="igCatChips" class="chip-list"></div>
               </div>
-              <button id="togglePlanetary" type="button" class="seg-btn active" style="border:1px solid var(--blue);border-radius:4px;flex-shrink:0;"></button>
             </div>
 
-            <div class="prop-cell" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
-              <label for="maxDataAge" class="inline-box-title" data-i18n="labelMaxAge">데이터 최근 업데이트 제한</label>
-              <select id="maxDataAge" class="input-select compact" style="width:auto;min-width:140px;">
-                <option value="any" data-i18n="ageAny">Any</option>
-                <option value="1" data-i18n="age1">24h</option>
-                <option value="3" data-i18n="age3">3d</option>
-                <option value="7" data-i18n="age7">7d</option>
-                <option value="30" data-i18n="age30">30d</option>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:28px;"></th>
+                    <th>Commodity</th>
+                    <th>Category</th>
+                    <th class="num">Galactic Avg</th>
+                    <th class="num">Min Buy</th>
+                    <th class="num">Max Market Sell</th>
+                    <th class="num" id="estBmColHead">Est. BM Price</th>
+                    <th class="num">Est. Profit / t</th>
+                    <th class="num">Supply Ports</th>
+                  </tr>
+                </thead>
+                <tbody id="goodsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Prominent SEARCH Button -->
+        <div class="form-footer">
+          <button id="igSearchBtn" type="button" class="btn-search-cta">
+            <span>SEARCH BUY &amp; BLACK MARKET TARGETS</span>
+            <span id="igSearchCtaPill" class="cta-pill">Imperial Slaves</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- ILLEGAL RESULTS-ONLY VIEW (Hidden until SEARCH) -->
+      <section id="illegalResultsView" style="display:none;flex-direction:column;gap:12px;">
+        <div class="results-toolbar">
+          <div class="results-toolbar-left" id="igResultsSummary"></div>
+          <div class="results-toolbar-right">
+            <button id="igEditBtn" type="button" class="btn-edit-search">← Edit Conditions / Choose Another Good</button>
+          </div>
+        </div>
+
+        <div id="igSupplyLoading" class="loading-bar" style="display:none;">
+          <div class="spinner"></div>
+          <span>Loading supply stations for selected commodity...</span>
+        </div>
+
+        <div class="grid-2">
+          <!-- BUY Column -->
+          <div class="route-col">
+            <div class="route-col-head">
+              <div>
+                <div class="route-col-title" style="color:var(--blue-text)">WHERE TO BUY (SUPPLY) <span id="buyCount" class="mono"></span></div>
+                <div style="font-size:12px;color:var(--muted);">Markets with stock &gt; 0 within radius</div>
+              </div>
+              <select id="buySort" class="input-select compact" style="width:auto;">
+                <option value="distance">Sort: Nearest</option>
+                <option value="price">Sort: Lowest Buy</option>
+                <option value="supply">Sort: Highest Supply</option>
               </select>
             </div>
+            <div id="buyList" class="route-list"></div>
+            <div style="padding:0 10px 10px;">
+              <button id="buyLoadMoreBtn" type="button" class="btn-load-more" style="display:none;"></button>
+            </div>
+          </div>
+
+          <!-- SELL Column -->
+          <div class="route-col">
+            <div class="route-col-head">
+              <div>
+                <div class="route-col-title" style="color:#fde68a">WHERE TO SELL (BLACK MARKET · RULE-BASED) <span id="sellCount" class="mono"></span></div>
+                <div style="font-size:12px;color:var(--muted);">Evaluated by Law &amp; Disorder spawn rules</div>
+              </div>
+              <select id="sellSort" class="input-select compact" style="width:auto;">
+                <option value="profit">Sort: Highest Est. Profit</option>
+                <option value="distance">Sort: Nearest</option>
+                <option value="updated">Sort: Latest Update</option>
+              </select>
+            </div>
+            <div id="sellList" class="route-list"></div>
+            <div style="padding:0 10px 10px;">
+              <button id="sellLoadMoreBtn" type="button" class="btn-load-more" style="display:none;"></button>
+            </div>
           </div>
         </div>
+      </section>
+    </main>
 
-        <!-- BLOCK 2: Station Cross-Conditions -->
-        <div style="display:flex;flex-direction:column;gap:10px;">
+    <!-- ====================================================== -->
+    <!-- TAB 2: SYSTEMS (CROSS-STATION)                         -->
+    <!-- ====================================================== -->
+    <main id="viewSystems" style="display:none;flex-direction:column;gap:14px;">
+
+      <!-- SYSTEMS FORM VIEW (Hidden on SEARCH) -->
+      <section id="sysFormView" class="form-panel">
+        <div class="form-body">
           <div class="section-head">
-            <h2 class="section-title" data-i18n="secStationTitle">STATION OWNER PROPERTIES</h2>
-            <span class="section-hint" data-i18n="secStationHint"></span>
-          </div>
-          <div id="stationConditionsContainer" class="grid-2"></div>
-        </div>
-
-        <!-- BLOCK 3: Star System Properties -->
-        <div id="systemPropsPanel" class="sub-card">
-          <div class="section-head">
-            <h2 class="section-title" data-i18n="secSystemTitle">STAR SYSTEM PROPERTIES</h2>
-            <button id="additionalBtn" type="button" class="btn-preset" style="padding:4px 9px;"></button>
+            <h2 class="section-title">BLACK MARKET CROSS-STATION SEARCH PARAMETERS</h2>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              <button id="presetCriminalBtn" type="button" class="btn-preset outline-blue">Preset: Default Smuggling Target</button>
+              <button id="resetBtn" type="button" class="btn-preset">Reset</button>
+            </div>
           </div>
 
-          <div class="props-grid">
-            <!-- Population -->
-            <div class="field prop-cell">
-              <label class="field-label" data-i18n="labelPop">Population</label>
-              <div class="grid-2" style="gap:8px;">
-                <select id="popMin" class="input-select compact">
-                  <option value="0" data-i18n="popMinAny">Min: Any</option>
-                  <option value="10000">10,000+ (10K+)</option>
-                  <option value="1000000">1,000,000+ (1M+)</option>
-                  <option value="10000000">10,000,000+ (10M+)</option>
-                  <option value="100000000">100,000,000+ (100M+)</option>
-                  <option value="1000000000">1,000,000,000+ (1B+)</option>
-                </select>
-                <select id="popMax" class="input-select compact">
-                  <option value="0" data-i18n="popMaxAny">Max: Any</option>
-                  <option value="1000000">≤ 1M</option>
-                  <option value="100000000">≤ 100M</option>
-                  <option value="1000000000">≤ 1B</option>
-                  <option value="10000000000">≤ 10B</option>
-                </select>
+          <!-- Basic System Scope -->
+          <div class="sub-card">
+            <div class="props-grid">
+              <div class="field prop-cell">
+                <label for="refSystem" class="field-label">Near star system</label>
+                <input id="refSystem" type="text" autocomplete="off" placeholder="e.g., Sol, Naunin, Shinrarta Dezhra..." class="input-text" />
+                <div id="refSuggestions" class="autocomplete-box"></div>
+                <div id="refWarn" style="display:none;font-size:12px;color:var(--warning);"></div>
               </div>
-            </div>
 
-            <!-- Security -->
-            <div class="field prop-cell">
-              <div class="field-label-row">
-                <span class="field-label" data-i18n="labelSecurity">Security level</span>
-                <button type="button" data-sys-clear="secIds" class="link-btn" data-i18n="btnAll">All</button>
-              </div>
-              <div id="securityChips" class="chip-list"></div>
-            </div>
-
-            <!-- Power -->
-            <div class="field prop-cell">
-              <div class="field-label-row">
-                <span class="field-label" data-i18n="labelPower">Controlling Power</span>
-                <button type="button" data-sys-clear="pwrIds" class="link-btn" data-i18n="btnAll">All</button>
-              </div>
-              <div id="powerChips" class="chip-list"></div>
-            </div>
-
-            <!-- Powerplay State -->
-            <div class="field prop-cell">
-              <div class="field-label-row">
-                <span class="field-label" data-i18n="labelPowerState">Powerplay state</span>
-                <button type="button" data-sys-clear="pwsIds" class="link-btn" data-i18n="btnAll">All</button>
-              </div>
-              <div id="powerStateChips" class="chip-list"></div>
-            </div>
-
-            <!-- System Controlling Faction Government -->
-            <div class="field prop-cell">
-              <div class="field-label-row">
-                <span class="field-label" data-i18n="labelSysGov">Controlling faction government</span>
-                <div style="display:flex;gap:8px;align-items:center;">
-                  <button type="button" data-sys-clear="govIds" class="link-btn" data-i18n="btnAll">All</button>
-                  <div class="seg-group">
-                    <button id="sysGovIs" type="button" class="seg-btn active">Is</button>
-                    <button id="sysGovNot" type="button" class="seg-btn">Not</button>
+              <div class="field prop-cell">
+                <div class="field-label-row">
+                  <label for="maxRadiusInput" class="field-label">Max distance (up to 1,000 ly)</label>
+                  <span id="radiusLabel" class="mono tabular-nums" style="font-size:12px;font-weight:700;color:var(--blue-soft);">250 ly</span>
+                </div>
+                <div class="radius-row">
+                  <input id="maxRadiusRange" type="range" min="10" max="1000" step="10" value="250" class="radius-slider" />
+                  <div style="display:flex;align-items:center;gap:4px;">
+                    <input id="maxRadiusInput" type="number" min="1" max="1000" value="250" class="input-text mono tabular-nums radius-number" />
+                    <span style="font-size:12px;color:var(--muted);">ly</span>
                   </div>
                 </div>
               </div>
-              <div id="sysGovChips" class="chip-list"></div>
+
+              <div class="prop-cell" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                <div>
+                  <div style="font-size:12px;font-weight:600;">Include Horizons planetary ports (Planetary Port / Outpost)</div>
+                  <div style="font-size:12px;color:var(--muted);">Odyssey Settlements and Installations are always excluded</div>
+                </div>
+                <button id="togglePlanetary" type="button" class="seg-btn active" style="border:1px solid var(--blue);border-radius:4px;flex-shrink:0;">Included (ON)</button>
+              </div>
+
+              <div class="prop-cell" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                <label for="maxDataAge" style="font-size:12px;font-weight:600;">Max data age</label>
+                <select id="maxDataAge" class="input-select compact" style="width:auto;min-width:140px;">
+                  <option value="any">Any time</option>
+                  <option value="1">Within 24 hours</option>
+                  <option value="3">Within 3 days</option>
+                  <option value="7">Within 7 days</option>
+                  <option value="30">Within 30 days</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Station Conditions -->
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div class="section-head">
+              <h2 class="section-title">STATION OWNER PROPERTIES (CROSS-STATION · AND COMBINED)</h2>
+              <span class="section-hint">Find star systems satisfying all active station conditions simultaneously</span>
+            </div>
+            <div id="stationConditionsContainer" class="grid-2"></div>
+          </div>
+
+          <!-- Star System Properties -->
+          <div id="systemPropsPanel" class="sub-card">
+            <div class="section-head">
+              <h2 class="section-title">STAR SYSTEM PROPERTIES</h2>
+              <button id="additionalBtn" type="button" class="btn-preset" style="padding:4px 9px;">VIEW ADDITIONAL OPTIONS ▾</button>
             </div>
 
-            <!-- System Controlling Faction State -->
-            <div class="field prop-cell">
-              <div class="field-label-row">
-                <span class="field-label" data-i18n="labelSysState">Controlling faction state</span>
-                <div style="display:flex;gap:8px;align-items:center;">
-                  <button type="button" data-sys-clear="stateIds" class="link-btn" data-i18n="btnAll">All</button>
-                  <div class="seg-group">
-                    <button id="sysStateAll" type="button" class="seg-btn">All</button>
-                    <button id="sysStateAny" type="button" class="seg-btn active">Any</button>
-                    <button id="sysStateNone" type="button" class="seg-btn">None</button>
-                  </div>
+            <div class="props-grid">
+              <div class="field prop-cell">
+                <label class="field-label">Population</label>
+                <div class="grid-2" style="gap:8px;">
+                  <select id="popMin" class="input-select compact">
+                    <option value="0">Min: Any</option>
+                    <option value="10000">10,000+ (10K+)</option>
+                    <option value="1000000">1,000,000+ (1M+)</option>
+                    <option value="10000000">10,000,000+ (10M+)</option>
+                    <option value="100000000">100,000,000+ (100M+)</option>
+                    <option value="1000000000">1,000,000,000+ (1B+)</option>
+                  </select>
+                  <select id="popMax" class="input-select compact">
+                    <option value="0">Max: Any</option>
+                    <option value="1000000">≤ 1M</option>
+                    <option value="100000000">≤ 100M</option>
+                    <option value="1000000000">≤ 1B</option>
+                    <option value="10000000000">≤ 10B</option>
+                  </select>
                 </div>
               </div>
-              <div id="sysStateChips" class="chip-list"></div>
+
+              <div class="field prop-cell">
+                <div class="field-label-row">
+                  <span class="field-label">Security level (multi-select)</span>
+                  <button type="button" data-sys-clear="secIds" class="link-btn">All</button>
+                </div>
+                <div id="securityChips" class="chip-list"></div>
+              </div>
+
+              <div class="field prop-cell">
+                <div class="field-label-row">
+                  <span class="field-label">Controlling Power (multi-select)</span>
+                  <button type="button" data-sys-clear="pwrIds" class="link-btn">All</button>
+                </div>
+                <div id="powerChips" class="chip-list"></div>
+              </div>
+
+              <div class="field prop-cell">
+                <div class="field-label-row">
+                  <span class="field-label">Powerplay state</span>
+                  <button type="button" data-sys-clear="pwsIds" class="link-btn">All</button>
+                </div>
+                <div id="powerStateChips" class="chip-list"></div>
+              </div>
+
+              <div class="field prop-cell">
+                <div class="field-label-row">
+                  <span class="field-label">Controlling faction government</span>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <button type="button" data-sys-clear="govIds" class="link-btn">All</button>
+                    <div class="seg-group">
+                      <button id="sysGovIs" type="button" class="seg-btn active">Is</button>
+                      <button id="sysGovNot" type="button" class="seg-btn">Not</button>
+                    </div>
+                  </div>
+                </div>
+                <div id="sysGovChips" class="chip-list"></div>
+              </div>
+
+              <div class="field prop-cell">
+                <div class="field-label-row">
+                  <span class="field-label">Controlling faction state</span>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <button type="button" data-sys-clear="stateIds" class="link-btn">All</button>
+                    <div class="seg-group">
+                      <button id="sysStateAll" type="button" class="seg-btn">All</button>
+                      <button id="sysStateAny" type="button" class="seg-btn active">Any</button>
+                      <button id="sysStateNone" type="button" class="seg-btn">None</button>
+                    </div>
+                  </div>
+                </div>
+                <div id="sysStateChips" class="chip-list"></div>
+              </div>
+            </div>
+
+            <div id="additionalOptions" class="props-grid additional-box">
+              <div class="field prop-cell">
+                <div class="field-label-row">
+                  <span class="field-label">Allegiance</span>
+                  <button type="button" data-sys-clear="algIds" class="link-btn">All</button>
+                </div>
+                <div id="allegianceChips" class="chip-list"></div>
+              </div>
+              <div class="field prop-cell">
+                <div class="field-label-row">
+                  <span class="field-label">Primary Economy</span>
+                  <button type="button" data-sys-clear="ecoIds" class="link-btn">All</button>
+                </div>
+                <div id="economyChips" class="chip-list"></div>
+              </div>
             </div>
           </div>
+        </div>
 
-          <!-- Additional Options -->
-          <div id="additionalOptions" class="props-grid additional-box">
-            <div class="field prop-cell">
-              <div class="field-label-row">
-                <span class="field-label" data-i18n="labelAllegiance">Allegiance</span>
-                <button type="button" data-sys-clear="algIds" class="link-btn" data-i18n="btnAll">All</button>
-              </div>
-              <div id="allegianceChips" class="chip-list"></div>
-            </div>
-            <div class="field prop-cell">
-              <div class="field-label-row">
-                <span class="field-label" data-i18n="labelEconomy">Primary Economy</span>
-                <button type="button" data-sys-clear="ecoIds" class="link-btn" data-i18n="btnAll">All</button>
-              </div>
-              <div id="economyChips" class="chip-list"></div>
-            </div>
+        <!-- Prominent SEARCH Button -->
+        <div class="form-footer">
+          <button id="searchBtn" type="button" class="btn-search-cta">
+            <span>SEARCH BLACK MARKET TARGETS</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- SYSTEMS RESULTS-ONLY VIEW (Hidden until SEARCH) -->
+      <section id="sysResultsView" style="display:none;flex-direction:column;gap:12px;">
+        <div class="results-toolbar">
+          <div class="results-toolbar-left" id="sysResultsSummary"></div>
+          <div class="results-toolbar-right">
+            <select id="sortBy" class="input-select compact" style="width:auto;">
+              <option value="distance">Sort: Distance (Nearest)</option>
+              <option value="population">Sort: Population (Highest)</option>
+              <option value="updated">Sort: System Updated (Latest)</option>
+              <option value="station_updated">Sort: Station Updated (Latest)</option>
+            </select>
+            <button id="sysEditBtn" type="button" class="btn-edit-search">← Edit Search Conditions</button>
           </div>
         </div>
-      </div>
 
-      <!-- Full-Width SEARCH CTA -->
-      <div class="form-footer">
-        <button id="searchBtn" type="button" class="btn-search">
-          <span data-i18n="btnSearch">SEARCH</span>
-          <span id="searchBtnBadge" class="search-badge mono tabular-nums">0</span>
-        </button>
-      </div>
-    </section>
-
-    <!-- Results Section -->
-    <section id="resultsSection" class="results-section">
-      <div class="results-head">
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;">
-          <h2 class="results-title">
-            <span data-i18n="resultsTitle">SEARCH RESULTS</span>
-            <span id="resultCount" class="results-count mono tabular-nums">0</span>
-          </h2>
-          <span id="activeSummary" style="font-size:12px;color:var(--muted);"></span>
-        </div>
-
-        <div class="results-controls">
-          <label for="sortBy" style="color:var(--muted);" data-i18n="labelSort">Sort:</label>
-          <select id="sortBy" class="input-select compact" style="width:auto;">
-            <option value="distance" data-i18n="sortDist">Distance</option>
-            <option value="population" data-i18n="sortPop">Population</option>
-            <option value="updated" data-i18n="sortUpdated">System Updated</option>
-            <option value="station_updated" data-i18n="sortStationUpdated">Station Updated</option>
-          </select>
-        </div>
-      </div>
-
-      <div id="resultsList" class="results-list"></div>
-      <button id="loadMoreBtn" type="button" class="btn-load-more" style="display:none;"></button>
-    </section>
+        <div id="resultsList" style="display:flex;flex-direction:column;gap:10px;"></div>
+        <button id="loadMoreBtn" type="button" class="btn-load-more" style="display:none;"></button>
+      </section>
+    </main>
 
     <footer class="app-footer">
-      <span data-i18n="footerSource">Data source: Spansh (EDDN)</span>
+      <span>Data source: Spansh (EDDN community data) · Updated daily</span>
       <span id="footerCount" class="tabular-nums"></span>
     </footer>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-head">
+        <h3 id="settingsTitle" class="modal-title">SETTINGS · BLACK MARKET MULTIPLIERS</h3>
+        <button id="closeSettingsBtn" type="button" class="icon-btn" style="width:28px;height:28px;" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="modal-section">
+          <div class="field-label">Security Tier Black Market Multipliers (× Galactic Avg)</div>
+          <div style="font-size:12px;color:var(--muted);">
+            Adjust these multipliers as Frontier updates Law &amp; Disorder Black Market payouts. Saved automatically in your browser.
+          </div>
+          <div class="mini-grid-3">
+            <div class="field">
+              <label class="field-label soft" for="setLowMult">Low Security (×)</label>
+              <input id="setLowMult" type="number" step="0.05" min="0.1" max="10" class="input-text mono tabular-nums" />
+            </div>
+            <div class="field">
+              <label class="field-label soft" for="setMedMult">Medium Security (×)</label>
+              <input id="setMedMult" type="number" step="0.05" min="0.1" max="10" class="input-text mono tabular-nums" />
+            </div>
+            <div class="field">
+              <label class="field-label soft" for="setHighMult">High Security (×)</label>
+              <input id="setHighMult" type="number" step="0.05" min="0.1" max="10" class="input-text mono tabular-nums" />
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label soft" for="setDelainePct">Archon Delaine BM Bonus (%)</label>
+              <input id="setDelainePct" type="number" step="1" min="0" max="200" class="input-text mono tabular-nums" />
+            </div>
+            <div class="field">
+              <label class="field-label soft">Catalog Table Preview Tier</label>
+              <div class="seg-group" id="setPreviewTierGroup">
+                <button type="button" data-tier="low" class="seg-btn">Low</button>
+                <button type="button" data-tier="med" class="seg-btn">Med</button>
+                <button type="button" data-tier="high" class="seg-btn active">High</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <div class="field-label">Law &amp; Disorder Rule Options</div>
+          <label class="modal-toggle-row">
+            <span>
+              <strong style="color:var(--text)">Hide BM-suppressing Powerplay zones</strong><br />
+              <span style="color:var(--muted)">Filter out ALD / Yuri Grom / Pranav Antal Fortified &amp; Stronghold systems (otherwise shown with PP BM Risk badge)</span>
+            </span>
+            <input id="setHideSuppressed" type="checkbox" style="width:16px;height:16px;accent-color:var(--blue);" />
+          </label>
+          <label class="modal-toggle-row">
+            <span>
+              <strong style="color:var(--text)">Apply Archon Delaine bonus in Catalog Table preview</strong><br />
+              <span style="color:var(--muted)">Sell result cards always apply the bonus automatically if the system is Archon Delaine space</span>
+            </span>
+            <input id="setPreviewDelaine" type="checkbox" style="width:16px;height:16px;accent-color:var(--blue);" />
+          </label>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button id="resetSettingsBtn" type="button" class="btn-preset">Reset Defaults</button>
+        <div style="display:flex;gap:8px;">
+          <button id="cancelSettingsBtn" type="button" class="btn-preset">Cancel</button>
+          <button id="saveSettingsBtn" type="button" class="btn-preset primary">Save &amp; Apply</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast"></div>

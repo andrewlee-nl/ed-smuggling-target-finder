@@ -42,16 +42,28 @@ jobs:
             echo "rebuild=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          LIVE_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/index.json"
-          echo "Trying fast reuse of live index: $LIVE_URL"
-          mkdir -p site/data
-          if curl -fsSL --compressed "$LIVE_URL" -o site/data/index.json && [ -s site/data/index.json ]; then
-            echo "Fast reuse succeeded! Skipping 12-minute full Spansh ETL for UI-only push."
-            echo "rebuild=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "Live index not available yet; running full ETL."
-            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+          BASE_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data"
+          echo "Trying fast reuse of live index & illegal goods supply from: $BASE_URL"
+          mkdir -p site/data/supply
+          if curl -fsSL --compressed "$BASE_URL/index.json" -o site/data/index.json && \
+             curl -fsSL --compressed "$BASE_URL/goods_summary.json" -o site/data/goods_summary.json && \
+             [ -s site/data/index.json ] && [ -s site/data/goods_summary.json ]; then
+            SYMS=$(python3 -c "import json; d=json.load(open('site/data/goods_summary.json')); print(' '.join(g['symbol'] for g in d['goods']))")
+            ALL_OK=1
+            for sym in $SYMS; do
+              if ! curl -fsSL --compressed "$BASE_URL/supply/${sym}.json" -o "site/data/supply/${sym}.json"; then
+                ALL_OK=0
+                break
+              fi
+            done
+            if [ "$ALL_OK" = "1" ]; then
+              echo "Fast reuse succeeded! Skipping 12-minute full Spansh ETL for UI-only push."
+              echo "rebuild=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
+          echo "Live v2 data not fully available yet; running full ETL."
+          echo "rebuild=true" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
         if: steps.check.outputs.rebuild == 'true'
@@ -63,7 +75,7 @@ jobs:
         if: steps.check.outputs.rebuild == 'true'
         run: pip install -r scripts/requirements.txt
 
-      - name: Build compact Spansh galaxy index
+      - name: Build compact Spansh galaxy index & illegal goods supply
         if: steps.check.outputs.rebuild == 'true'
         run: python scripts/build_data.py --output site/data/index.json
 

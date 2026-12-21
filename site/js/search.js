@@ -1,24 +1,24 @@
-// High-speed browser-side search engine for compact Spansh system index
-// System tuple layout:
-// [0:id64, 1:name, 2:x, 3:y, 4:z, 5:pop, 6:secId, 7:pwrId, 8:pwsId, 9:algId, 10:ecoId,
-//  11:cfFacId, 12:cfGovId, 13:cfStateMask, 14:sysTs, 15:pwrTs, 16:facTs, 17:stations]
+// High-speed browser-side search engine for both ILLEGAL GOODS and SYSTEMS (CROSS-STATION) tabs.
 //
-// Station tuple layout:
-// [0:name, 1:stTypeId, 2:padCode, 3:distLs, 4:ownerFacId, 5:ownerGovId, 6:ownerStateMask, 7:stTs, 8:hasBM]
+// System tuple layout (v2, 19 fields):
+// [0:id64, 1:name, 2:x, 3:y, 4:z, 5:pop, 6:secId, 7:pwrId, 8:pwsId, 9:algId, 10:ecoId,
+//  11:cfFacId, 12:cfGovId, 13:cfStateMask, 14:sysTs, 15:pwrTs, 16:facTs, 17:stations, 18:hasCrimFac]
+//
+// Station tuple layout (v2, 10 fields):
+// [0:name, 1:stTypeId, 2:padCode, 3:distLs, 4:ownerFacId, 5:ownerGovId, 6:ownerStateMask,
+//  7:stTs, 8:hasBM, 9:prohibMask]
 
-export const PLANETARY_TYPE_NAMES = new Set([
-  "Planetary Port",
-  "Planetary Outpost",
-  "Dockable Planet Station"
-]);
+import {
+  PLANETARY_TYPE_NAMES,
+  STARPORT_TYPE_NAMES,
+  BM_SUPPRESS_POWERS,
+  isCriminalGovName,
+  evaluateBlackMarketSpawnRule,
+  isCommodityProhibitedByRule,
+  calcEstBmPrice
+} from "./rules.js";
 
-export const STARPORT_TYPE_NAMES = new Set([
-  "Coriolis Starport",
-  "Ocellus Starport",
-  "Orbis Starport",
-  "Asteroid base",
-  "Dodec Starport"
-]);
+export { PLANETARY_TYPE_NAMES, STARPORT_TYPE_NAMES };
 
 export function buildSystemLookup(dataset) {
   const byLowerName = new Map();
@@ -68,6 +68,222 @@ function matchStateMask(entityMask, filterMask, mode) {
   return true;
 }
 
+export function decodeStateMask(mask, stateDict) {
+  const out = [];
+  for (let i = 0; i < stateDict.length && i < 31; i++) {
+    if ((mask & (1 << i)) !== 0) {
+      out.push(stateDict[i]);
+    }
+  }
+  return out.length > 0 ? out : ["None"];
+}
+
+// ====== TAB 1: ILLEGAL GOODS — BUY SUPPLY SEARCH ======
+// Supply tuple layout:
+// [0:sysName, 1:x, 2:y, 3:z, 4:stName, 5:stTypeId, 6:padCode,
+//  7:distLs, 8:ownerGovId, 9:buyPrice, 10:supply, 11:mktTs, 12:id64]
+export function searchBuyLocations(supplyData, refLookup, filters) {
+  const refKey = (filters.refSystem || "").trim().toLowerCase();
+  const refSys = refLookup.get(refKey);
+  const rx = refSys ? refSys[2] : 0;
+  const ry = refSys ? refSys[3] : 0;
+  const rz = refSys ? refSys[4] : 0;
+
+  const maxRadius = Math.max(1, Math.min(1000, Number(filters.maxRadius) || 250));
+  const maxRadiusSq = maxRadius * maxRadius;
+  const minPadCode = Number(filters.minPadCode) || 0;
+  const maxDistLs = Number(filters.maxDistLs) || 0;
+
+  const rows = supplyData?.stations || [];
+  const stTypeDict = supplyData?.dicts?.stType || [];
+  const govDict = supplyData?.dicts?.gov || [];
+  const out = [];
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const dx = r[1] - rx;
+    if (dx > maxRadius || dx < -maxRadius) continue;
+    const dy = r[2] - ry;
+    if (dy > maxRadius || dy < -maxRadius) continue;
+    const dz = r[3] - rz;
+    if (dz > maxRadius || dz < -maxRadius) continue;
+
+    const distSq = dx * dx + dy * dy + dz * dz;
+    if (distSq > maxRadiusSq) continue;
+
+    if (minPadCode > 0 && r[6] < minPadCode) continue;
+    if (maxDistLs > 0 && r[7] > maxDistLs) continue;
+
+    out.push({
+      sysName: r[0],
+      dist: Math.sqrt(distSq),
+      stName: r[4],
+      stType: stTypeDict[r[5]] || "Station",
+      padCode: r[6],
+      distLs: r[7],
+      ownerGov: govDict[r[8]] || "None",
+      buyPrice: r[9],
+      supply: r[10],
+      mktTs: r[11],
+      id64: r[12] || 0
+    });
+  }
+
+  const sortBy = filters.buySort || "distance";
+  out.sort((a, b) => {
+    if (sortBy === "price") return a.buyPrice - b.buyPrice || a.dist - b.dist;
+    if (sortBy === "supply") return b.supply - a.supply || a.dist - b.dist;
+    return a.dist - b.dist || a.buyPrice - b.buyPrice;
+  });
+
+  return out;
+}
+
+// ====== TAB 1: ILLEGAL GOODS — RULE-BASED BLACK MARKET SELL SEARCH ======
+export function searchBlackMarketSellTargets(dataset, refLookup, good, filters, settings) {
+  const systems = dataset.systems || [];
+  const dicts = dataset.dicts || {};
+
+  const refKey = (filters.refSystem || "").trim().toLowerCase();
+  const refSys = refLookup.get(refKey);
+  const refFound = Boolean(refSys);
+  const rx = refSys ? refSys[2] : 0;
+  const ry = refSys ? refSys[3] : 0;
+  const rz = refSys ? refSys[4] : 0;
+
+  const maxRadius = Math.max(1, Math.min(1000, Number(filters.maxRadius) || 250));
+  const maxRadiusSq = maxRadius * maxRadius;
+  const minPadCode = Number(filters.minPadCode) || 0;
+  const maxDistLs = Number(filters.maxDistLs) || 0;
+  const allowedSecs = filters.secs; // Set of 'High' | 'Medium' | 'Low'
+  const boomFilter = filters.sellState === "boom_set";
+
+  const planetaryTypeIds = new Set();
+  (dicts.stType || []).forEach((name, idx) => {
+    if (PLANETARY_TYPE_NAMES.has(name)) planetaryTypeIds.add(idx);
+  });
+
+  const crimGovIds = new Set();
+  (dicts.gov || []).forEach((name, idx) => {
+    if (isCriminalGovName(name)) crimGovIds.add(idx);
+  });
+
+  const lockdownIdx = (dicts.state || []).findIndex(s => s === "Lockdown");
+  const lockdownBit = lockdownIdx >= 0 && lockdownIdx < 31 ? (1 << lockdownIdx) : 0;
+
+  let boomSetMask = 0;
+  ["Boom", "Investment", "Public Holiday"].forEach(stName => {
+    const idx = (dicts.state || []).indexOf(stName);
+    if (idx >= 0 && idx < 31) boomSetMask |= (1 << idx);
+  });
+
+  const goodBitMask = (good.bit >= 0 && good.bit < 31) ? (1 << good.bit) : 0;
+  const results = [];
+
+  for (let i = 0; i < systems.length; i++) {
+    const s = systems[i];
+
+    const dx = s[2] - rx;
+    if (dx > maxRadius || dx < -maxRadius) continue;
+    const dy = s[3] - ry;
+    if (dy > maxRadius || dy < -maxRadius) continue;
+    const dz = s[4] - rz;
+    if (dz > maxRadius || dz < -maxRadius) continue;
+
+    const distSq = dx * dx + dy * dy + dz * dz;
+    if (distSq > maxRadiusSq) continue;
+
+    const secName = dicts.sec[s[6]] || "Unknown";
+    if (!allowedSecs.has(secName)) continue;
+
+    const stations = s[17] || [];
+    if (stations.length === 0) continue;
+
+    // Determine whether a Criminal faction owns >= 1 eligible dockable port in this system
+    let crimOwnsPort = false;
+    for (let j = 0; j < stations.length; j++) {
+      if (crimGovIds.has(stations[j][5])) {
+        crimOwnsPort = true;
+        break;
+      }
+    }
+    const hasCrimFaction = s[18] === 1 || crimOwnsPort || crimGovIds.has(s[12]);
+
+    // Quick system-level skip by Law & Disorder rule
+    if ((secName === "High" || secName === "Medium") && !crimOwnsPort) continue;
+    if (secName === "Low" && !hasCrimFaction) continue;
+
+    const power = dicts.pwr[s[7]] || "Unoccupied";
+    const powerState = dicts.pws[s[8]] || "Unoccupied";
+    const allegiance = dicts.alg[s[9]] || "None";
+    const isDelaine = power === "Archon Delaine";
+    const ppSuppressed = BM_SUPPRESS_POWERS.has(power) && (powerState === "Fortified" || powerState === "Stronghold");
+    if (settings.hideSuppressedPP && ppSuppressed) continue;
+
+    const dist = Math.sqrt(distSq);
+
+    for (let j = 0; j < stations.length; j++) {
+      const st = stations[j];
+      if (minPadCode > 0 && st[2] < minPadCode) continue;
+      if (maxDistLs > 0 && st[3] > maxDistLs) continue;
+
+      const ownerGov = dicts.gov[st[5]] || "None";
+      const isPlanetary = planetaryTypeIds.has(st[1]);
+      const isLockdown = lockdownBit !== 0 && (st[6] & lockdownBit) !== 0;
+
+      const ruleMatch = evaluateBlackMarketSpawnRule(
+        secName, hasCrimFaction, crimOwnsPort, isPlanetary, ownerGov, isLockdown
+      );
+      if (!ruleMatch) continue;
+
+      if (boomFilter && boomSetMask !== 0 && (st[6] & boomSetMask) === 0) continue;
+
+      const prohibitedByRule = isCommodityProhibitedByRule(good.symbol, ownerGov, allegiance, power);
+      const eddnProhib = goodBitMask !== 0 && ((st[9] || 0) & goodBitMask) !== 0;
+      if (!prohibitedByRule && !eddnProhib) continue;
+
+      const estBm = calcEstBmPrice(good.avgSell, ruleMatch.tierKey, isDelaine, settings);
+      const estProfit = estBm - good.minBuy;
+
+      results.push({
+        id64: s[0],
+        sysName: s[1],
+        dist,
+        secName,
+        tierKey: ruleMatch.tierKey,
+        ruleText: ruleMatch.ruleText,
+        power,
+        powerState,
+        isDelaine,
+        ppSuppressed,
+        stName: st[0],
+        stType: dicts.stType[st[1]] || "Station",
+        padCode: st[2],
+        distLs: st[3],
+        ownerFac: dicts.fac[st[4]] || "Unknown",
+        ownerGov,
+        ownerStates: decodeStateMask(st[6], dicts.state),
+        stTs: st[7],
+        sysTs: s[14],
+        eddnBm: st[8] === 1,
+        eddnProhib,
+        estBm,
+        estProfit
+      });
+    }
+  }
+
+  const sortBy = filters.sellSort || "profit";
+  results.sort((a, b) => {
+    if (sortBy === "distance") return a.dist - b.dist || b.estProfit - a.estProfit;
+    if (sortBy === "updated") return b.stTs - a.stTs || a.dist - b.dist;
+    return b.estProfit - a.estProfit || a.dist - b.dist;
+  });
+
+  return { results, refFound };
+}
+
+// ====== TAB 2: SYSTEMS (CROSS-STATION) SEARCH ======
 function matchStationTuple(st, cond, planetaryTypeIds, includePlanetary, stateFilterMask) {
   if (!includePlanetary && planetaryTypeIds.has(st[1])) return false;
   if (cond.typeIds.size > 0 && !cond.typeIds.has(st[1])) return false;
@@ -89,7 +305,6 @@ export function executeSearch(dataset, refLookup, filters) {
   const systems = dataset.systems || [];
   const dicts = dataset.dicts || {};
 
-  // Resolve reference coordinates
   const refKey = (filters.refSystem || "").trim().toLowerCase();
   const refSys = refLookup.get(refKey);
   const refFound = Boolean(refSys);
@@ -107,23 +322,16 @@ export function executeSearch(dataset, refLookup, filters) {
   const maxAgeDays = filters.maxDataAge === "any" ? 0 : Number(filters.maxDataAge) || 0;
   const minTs = maxAgeDays > 0 ? nowSec - maxAgeDays * 86400 : 0;
 
-  // Precompute planetary type IDs
   const planetaryTypeIds = new Set();
   (dicts.stType || []).forEach((name, idx) => {
     if (PLANETARY_TYPE_NAMES.has(name)) planetaryTypeIds.add(idx);
   });
 
-  // Precompute system state mask
   const sysStateMask = buildMaskFromIds(filters.system.stateIds);
-
-  // Precompute active station conditions
   const activeConds = [];
   for (const cond of filters.stationConditions) {
     if (cond.mode === "off") continue;
-    activeConds.push({
-      cond,
-      stateMask: buildMaskFromIds(cond.stateIds)
-    });
+    activeConds.push({ cond, stateMask: buildMaskFromIds(cond.stateIds) });
   }
 
   const results = [];
@@ -131,7 +339,6 @@ export function executeSearch(dataset, refLookup, filters) {
   for (let i = 0; i < systems.length; i++) {
     const s = systems[i];
 
-    // 1. Fast 3D bounding-box check
     const dx = s[2] - rx;
     if (dx > maxRadius || dx < -maxRadius) continue;
     const dy = s[3] - ry;
@@ -142,7 +349,6 @@ export function executeSearch(dataset, refLookup, filters) {
     const distSq = dx * dx + dy * dy + dz * dz;
     if (distSq > maxRadiusSq) continue;
 
-    // 2. System scalar filters
     if (popMin > 0 && s[5] < popMin) continue;
     if (popMax > 0 && s[5] > popMax) continue;
     if (minTs > 0 && s[14] < minTs) continue;
@@ -161,7 +367,6 @@ export function executeSearch(dataset, refLookup, filters) {
 
     if (!matchStateMask(s[13], sysStateMask, filters.system.stateMode)) continue;
 
-    // 3. Cross-station conditions (AND across all active slots)
     const stations = s[17] || [];
     let ok = true;
     const matchedByCond = {};
@@ -177,20 +382,13 @@ export function executeSearch(dataset, refLookup, filters) {
           if (st[7] > latestMatchedStTs) latestMatchedStTs = st[7];
         }
       }
-      if (cond.mode === "exists" && matches.length === 0) {
-        ok = false;
-        break;
-      }
-      if (cond.mode === "not_exists" && matches.length > 0) {
-        ok = false;
-        break;
-      }
+      if (cond.mode === "exists" && matches.length === 0) { ok = false; break; }
+      if (cond.mode === "not_exists" && matches.length > 0) { ok = false; break; }
       matchedByCond[cond.id] = matches;
     }
 
     if (!ok) continue;
 
-    // If no active station conditions, compute latest dockable station ts for sorting
     if (activeConds.length === 0) {
       for (let j = 0; j < stations.length; j++) {
         const st = stations[j];
@@ -207,7 +405,6 @@ export function executeSearch(dataset, refLookup, filters) {
     });
   }
 
-  // 4. Sort
   const sortBy = filters.sortBy || "distance";
   results.sort((a, b) => {
     if (sortBy === "population") return b.sys[5] - a.sys[5] || a.dist - b.dist;
@@ -217,14 +414,4 @@ export function executeSearch(dataset, refLookup, filters) {
   });
 
   return { results, refFound };
-}
-
-export function decodeStateMask(mask, stateDict) {
-  const out = [];
-  for (let i = 0; i < stateDict.length && i < 31; i++) {
-    if ((mask & (1 << i)) !== 0) {
-      out.push(stateDict[i]);
-    }
-  }
-  return out.length > 0 ? out : ["None"];
 }

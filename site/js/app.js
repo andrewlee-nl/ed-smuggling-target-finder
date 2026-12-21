@@ -1,25 +1,63 @@
-import { TRANSLATIONS, TERM_TOOLTIPS_KO, detectInitialLang, formatRelativeTime } from "./i18n.js";
+import { formatRelativeTime } from "./i18n.js";
 import {
+  DEFAULT_SETTINGS,
+  loadSettings,
+  saveSettings,
+  clampNum,
   PLANETARY_TYPE_NAMES,
   STARPORT_TYPE_NAMES,
+  COMMODITY_RULES,
+  isCriminalGovName,
+  getMultForTier,
+  calcEstBmPrice
+} from "./rules.js";
+import {
   buildSystemLookup,
   searchSystemNames,
+  searchBuyLocations,
+  searchBlackMarketSellTargets,
   executeSearch,
   decodeStateMask
 } from "./search.js";
 
 const PAGE_SIZE = 50;
+const ROUTE_PAGE_SIZE = 30;
+const LANG = "en"; // KOR temporarily disabled
 
 let dataset = null;
+let goodsSummary = null;
 let isSampleMode = false;
 let refLookup = new Map();
-let lastResults = [];
-let visibleLimit = PAGE_SIZE;
-let lang = detectInitialLang();
+const supplyCache = new Map();
 
-const filters = {
+let settings = loadSettings();
+let draftPreviewTier = settings.previewTier;
+
+// Active tab & independent form/results views
+let activeTab = "illegal";
+
+const igState = {
+  viewMode: "form", // 'form' | 'results'
   refSystem: "Sol",
-  maxRadius: 200,
+  maxRadius: 250,
+  secs: new Set(["High", "Medium", "Low"]),
+  minPadCode: 0,
+  maxDistLs: 0,
+  sellState: "any",
+  category: "All",
+  selectedSymbol: "ImperialSlaves",
+  buySort: "distance",
+  sellSort: "profit",
+  lastBuys: [],
+  lastSells: [],
+  buyVisible: ROUTE_PAGE_SIZE,
+  sellVisible: ROUTE_PAGE_SIZE
+};
+
+const sysState = {
+  viewMode: "form", // 'form' | 'results'
+  refSystem: "Sol",
+  maxRadius: 250,
   includePlanetary: true,
   maxDataAge: "any",
   popMin: 0,
@@ -28,14 +66,14 @@ const filters = {
   stationConditions: [
     {
       id: 1,
-      mode: "exists", // 'exists' | 'not_exists' | 'off'
+      mode: "exists",
       typeIds: new Set(),
-      minPadCode: 0, // 0=Any, 2=M+, 3=L
+      minPadCode: 0,
       maxDistLs: 0,
       blackMarketOnly: false,
-      govMode: "is", // 'is' | 'not'
+      govMode: "is",
       govIds: new Set(),
-      stateMode: "any", // 'all' | 'any' | 'none'
+      stateMode: "any",
       stateIds: new Set()
     },
     {
@@ -61,27 +99,18 @@ const filters = {
     govIds: new Set(),
     stateMode: "any",
     stateIds: new Set()
-  }
+  },
+  lastResults: [],
+  visibleLimit: PAGE_SIZE
 };
 
 // ====== Helpers ======
-function t(key) {
-  return TRANSLATIONS[lang][key] || TRANSLATIONS.en[key] || key;
-}
-
 function escapeHtml(str) {
   return String(str)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
-}
-
-function tipAttr(term) {
-  if (lang === "ko" && TERM_TOOLTIPS_KO[term]) {
-    return `title="${escapeHtml(TERM_TOOLTIPS_KO[term])}"`;
-  }
-  return "";
 }
 
 function formatPop(n) {
@@ -98,19 +127,6 @@ function padLabel(code) {
   return "?";
 }
 
-function isCriminalGovName(name) {
-  const low = (name || "").toLowerCase();
-  return low === "criminal" || low === "anarchy";
-}
-
-function findGovIdsByMatcher(predicate) {
-  const out = new Set();
-  (dataset?.dicts?.gov || []).forEach((name, idx) => {
-    if (predicate(name)) out.add(idx);
-  });
-  return out;
-}
-
 function findDictIdsByNames(dictKey, names) {
   const wanted = new Set(names.map(n => n.toLowerCase()));
   const out = new Set();
@@ -120,8 +136,12 @@ function findDictIdsByNames(dictKey, names) {
   return out;
 }
 
-function findStateIdsByNames(names) {
-  return findDictIdsByNames("state", names);
+function findGovIdsByMatcher(predicate) {
+  const out = new Set();
+  (dataset?.dicts?.gov || []).forEach((name, idx) => {
+    if (predicate(name)) out.add(idx);
+  });
+  return out;
 }
 
 function findStarportTypeIds() {
@@ -138,7 +158,6 @@ function sortedDictEntries(arr, hideNone = false) {
     if (hideNone && (name === "None" || name === "Unknown")) return;
     list.push({ id: idx, name });
   });
-  // Prioritize Criminal & Anarchy at top of government lists for convenience
   list.sort((a, b) => {
     const ac = isCriminalGovName(a.name) ? 0 : 1;
     const bc = isCriminalGovName(b.name) ? 0 : 1;
@@ -156,7 +175,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2500);
 }
 
 function normalizeDatasetGovernments(data) {
@@ -168,7 +187,6 @@ function normalizeDatasetGovernments(data) {
   if (criminalIdx === -1) {
     govs[anarchyIdx] = "Criminal";
   } else {
-    // Merge any Anarchy IDs into Criminal ID
     for (const s of (data.systems || [])) {
       if (s[12] === anarchyIdx) s[12] = criminalIdx;
       for (const st of (s[17] || [])) {
@@ -183,21 +201,33 @@ function normalizeDatasetGovernments(data) {
 async function loadDataset() {
   const loadingEl = document.getElementById("loadingBar");
   const loadingText = document.getElementById("loadingText");
-  loadingText.textContent = t("loadingData");
+  loadingText.textContent = "Loading galaxy system index & illegal goods catalog...";
 
   try {
-    const res = await fetch("./data/index.json", { cache: "no-cache" });
-    if (!res.ok) throw new Error("index.json not found");
-    dataset = await res.json();
+    const [idxRes, goodsRes] = await Promise.all([
+      fetch("./data/index.json", { cache: "no-cache" }),
+      fetch("./data/goods_summary.json", { cache: "no-cache" })
+    ]);
+    if (!idxRes.ok) throw new Error("index.json not found");
+    dataset = await idxRes.json();
     isSampleMode = false;
+    if (goodsRes.ok) {
+      goodsSummary = await goodsRes.json();
+    } else {
+      goodsSummary = await loadSampleGoodsFallback();
+    }
   } catch (_) {
     try {
-      const fallback = await fetch("./data/sample.json", { cache: "no-cache" });
-      if (!fallback.ok) throw new Error("sample.json not found");
-      dataset = await fallback.json();
+      const [sIdxRes, sGoodsRes] = await Promise.all([
+        fetch("./data/sample.json", { cache: "no-cache" }),
+        fetch("./data/sample_goods.json", { cache: "no-cache" })
+      ]);
+      if (!sIdxRes.ok) throw new Error("sample.json not found");
+      dataset = await sIdxRes.json();
+      goodsSummary = sGoodsRes.ok ? await sGoodsRes.json() : { goods: [] };
       isSampleMode = true;
     } catch (err) {
-      loadingEl.textContent = `${t("loadError")} (${err.message})`;
+      loadingEl.textContent = `Failed to load system dataset (${err.message}).`;
       return;
     }
   }
@@ -207,58 +237,346 @@ async function loadDataset() {
   refLookup = buildSystemLookup(dataset);
 
   // Pick a valid default reference system
-  if (refLookup.has("naunin")) {
-    filters.refSystem = "Naunin";
-  } else if (refLookup.has("sol")) {
-    filters.refSystem = "Sol";
-  } else if (dataset.systems && dataset.systems.length > 0) {
-    filters.refSystem = dataset.systems[0][1];
-  }
-  document.getElementById("refSystem").value = filters.refSystem;
+  const defaultRef = refLookup.has("naunin")
+    ? "Naunin"
+    : refLookup.has("sol")
+      ? "Sol"
+      : (dataset.systems?.[0]?.[1] || "Sol");
 
-  applyPreset("criminal_combo", true);
-  renderStaticText();
-  renderAll();
+  igState.refSystem = defaultRef;
+  sysState.refSystem = defaultRef;
+  document.getElementById("igRefSystem").value = defaultRef;
+  document.getElementById("refSystem").value = defaultRef;
+
+  if (goodsSummary?.goods?.length > 0) {
+    igState.selectedSymbol = goodsSummary.goods[0].symbol;
+  }
+
+  renderMetaHeader();
+  applySysDefaultPreset(true);
+  renderIgForm();
+  renderSysForm();
 }
 
-// ====== Presets & Reset ======
-function applyPreset(presetName, silent = false) {
-  if (!dataset) return;
-  resetFilters(true);
+async function loadSampleGoodsFallback() {
+  const res = await fetch("./data/sample_goods.json", { cache: "no-cache" });
+  return res.ok ? await res.json() : { goods: [] };
+}
 
+async function fetchSupplyForCommodity(symbol) {
+  if (supplyCache.has(symbol)) return supplyCache.get(symbol);
+  const url = isSampleMode ? `./data/sample_supply.json` : `./data/supply/${encodeURIComponent(symbol)}.json`;
+  const res = await fetch(url, { cache: "no-cache" });
+  if (!res.ok) return { symbol, dicts: { stType: [], gov: [] }, stations: [] };
+  const raw = await res.json();
+  const payload = isSampleMode ? (raw[symbol] || { symbol, dicts: { stType: [], gov: [] }, stations: [] }) : raw;
+  supplyCache.set(symbol, payload);
+  return payload;
+}
+
+function renderMetaHeader() {
+  if (!dataset?.meta) return;
+  const dot = document.getElementById("dumpDot");
+  dot.className = isSampleMode ? "status-dot sample" : "status-dot";
+  const builtEpoch = Math.floor(Date.parse(dataset.meta.builtAt) / 1000) || 0;
+  const builtInfo = formatRelativeTime(builtEpoch, Math.floor(Date.now() / 1000), LANG);
+  const label = isSampleMode ? "Sample Data Mode" : "Spansh Daily Dump";
+  document.getElementById("dumpMetaText").innerHTML =
+    `${escapeHtml(label)}: <strong style="color:var(--text)" title="${escapeHtml(builtInfo.local)}">${escapeHtml(builtInfo.utc)}</strong> (${(dataset.meta.systemCount || 0).toLocaleString()} systems)`;
+
+  document.getElementById("sampleNotice").classList.toggle("visible", isSampleMode);
+  document.getElementById("footerCount").textContent =
+    `Indexed: ${(dataset.meta.systemCount || 0).toLocaleString()} populated systems · ${(dataset.meta.stationCount || 0).toLocaleString()} dockable stations`;
+}
+
+// ====== Tab Switching ======
+function switchTab(tab) {
+  activeTab = tab;
+  document.getElementById("viewIllegal").style.display = tab === "illegal" ? "flex" : "none";
+  document.getElementById("viewSystems").style.display = tab === "systems" ? "flex" : "none";
+  document.getElementById("tabIllegalBtn").className = "tab-btn" + (tab === "illegal" ? " active" : "");
+  document.getElementById("tabSystemsBtn").className = "tab-btn" + (tab === "systems" ? " active" : "");
+}
+
+// ============================================================
+// TAB 1: ILLEGAL GOODS
+// ============================================================
+function setIgRadius(val) {
+  const n = Math.max(1, Math.min(1000, Math.round(Number(val) || 1)));
+  igState.maxRadius = n;
+  document.getElementById("igRadiusRange").value = String(n);
+  document.getElementById("igRadiusInput").value = String(n);
+  document.getElementById("igRadiusLabel").textContent = `${n.toLocaleString()} ly`;
+}
+
+function renderIgForm() {
+  const tierLabel = settings.previewTier === "high" ? "High" : settings.previewTier === "med" ? "Med" : "Low";
+  const tierMult = getMultForTier(settings.previewTier, settings);
+
+  document.getElementById("multSummaryText").innerHTML =
+    `BM Multipliers: <strong>Low ${settings.lowMult}×</strong> · <strong>Med ${settings.medMult}×</strong> · <strong>High ${settings.highMult}×</strong> · Delaine <strong>+${settings.delainePct}%</strong>` +
+    (settings.hideSuppressedPP ? ` · <span style="color:var(--warning)">Hiding PP-suppressed zones</span>` : "");
+
+  document.getElementById("estBmColHead").textContent =
+    `Est. BM (${tierLabel} ${tierMult}×${settings.previewDelaine ? `+${settings.delainePct}%` : ""})`;
+
+  // Security chips
+  const secHints = {
+    High: "Criminal owns port → Planetary Ports/Outposts only",
+    Medium: "Criminal owns port → All Non-Criminal ports",
+    Low: "Criminal faction present → All Non-Criminal ports"
+  };
+  document.getElementById("igSecChips").innerHTML = ["High", "Medium", "Low"].map(s => `
+    <button type="button" data-ig-sec="${s}" title="${secHints[s]}" class="chip ${igState.secs.has(s) ? "active" : ""}">${s} Sec</button>
+  `).join("");
+
+  // Category chips
+  const goods = goodsSummary?.goods || [];
+  const cats = ["All", ...Array.from(new Set(goods.map(g => g.category)))];
+  document.getElementById("igCatChips").innerHTML = cats.map(c => `
+    <button type="button" data-ig-cat="${escapeHtml(c)}" class="chip ${igState.category === c ? "active" : ""}">${escapeHtml(c)}</button>
+  `).join("");
+
+  // Table rows
+  const filtered = goods.filter(g => igState.category === "All" || g.category === igState.category);
+  const tbody = document.getElementById("goodsTableBody");
+  tbody.innerHTML = filtered.map(g => {
+    const estBm = calcEstBmPrice(g.avgSell, settings.previewTier, settings.previewDelaine, settings);
+    const estProfit = estBm - g.minBuy;
+    const sel = g.symbol === igState.selectedSymbol;
+    return `
+      <tr data-good-row="${escapeHtml(g.symbol)}" class="${sel ? "selected" : ""}">
+        <td style="text-align:center;font-weight:800;color:${sel ? "var(--blue-soft)" : "var(--muted)"}">${sel ? "●" : "○"}</td>
+        <td><strong>${escapeHtml(g.name)}</strong></td>
+        <td><span class="badge badge-neutral">${escapeHtml(g.category)}</span></td>
+        <td class="num mono tabular-nums">${g.avgSell.toLocaleString()} Cr</td>
+        <td class="num mono tabular-nums" style="color:var(--blue-soft)">${g.minBuy.toLocaleString()} Cr</td>
+        <td class="num mono tabular-nums">${g.maxSell.toLocaleString()} Cr</td>
+        <td class="num mono tabular-nums" style="color:#fde68a;font-weight:700;">~${estBm.toLocaleString()} Cr</td>
+        <td class="num mono tabular-nums" style="color:${estProfit >= 0 ? "var(--success)" : "var(--danger-text)"};font-weight:700;">${estProfit >= 0 ? "+" : ""}${estProfit.toLocaleString()} Cr</td>
+        <td class="num mono tabular-nums" style="color:var(--muted)">${(g.supplyCount || 0).toLocaleString()}</td>
+      </tr>`;
+  }).join("");
+
+  const cur = goods.find(g => g.symbol === igState.selectedSymbol) || goods[0];
+  document.getElementById("igSearchCtaPill").textContent = cur ? cur.name : "-";
+}
+
+async function executeIllegalSearch() {
+  if (!dataset || !goodsSummary?.goods?.length) return;
+  const good = goodsSummary.goods.find(g => g.symbol === igState.selectedSymbol) || goodsSummary.goods[0];
+  if (!good) return;
+
+  igState.viewMode = "results";
+  igState.buyVisible = ROUTE_PAGE_SIZE;
+  igState.sellVisible = ROUTE_PAGE_SIZE;
+
+  document.getElementById("illegalFormView").style.display = "none";
+  document.getElementById("illegalResultsView").style.display = "flex";
+  document.getElementById("igSupplyLoading").style.display = "flex";
+  window.scrollTo({ top: 0, behavior: "smooth" });
+
+  // Run rule-based Black Market sell search immediately
+  const { results: sellResults, refFound } = searchBlackMarketSellTargets(dataset, refLookup, good, igState, settings);
+  igState.lastSells = sellResults;
+
+  const warn = document.getElementById("igRefWarn");
+  warn.style.display = refFound || !igState.refSystem.trim() ? "none" : "block";
+  warn.textContent = "Reference system not found; calculating distance from (0, 0, 0).";
+
+  // Fetch on-demand commodity supply file
+  const supplyData = await fetchSupplyForCommodity(good.symbol);
+  document.getElementById("igSupplyLoading").style.display = "none";
+  igState.lastBuys = searchBuyLocations(supplyData, refLookup, igState);
+
+  renderIllegalResults();
+}
+
+function backToIllegalForm() {
+  igState.viewMode = "form";
+  document.getElementById("illegalResultsView").style.display = "none";
+  document.getElementById("illegalFormView").style.display = "block";
+  renderIgForm();
+}
+
+function renderIllegalResults() {
+  const good = (goodsSummary?.goods || []).find(g => g.symbol === igState.selectedSymbol);
+  if (!good) return;
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const estBmPreview = calcEstBmPrice(good.avgSell, settings.previewTier, settings.previewDelaine, settings);
+  const ruleInfo = COMMODITY_RULES[good.symbol]?.summary || "";
+
+  document.getElementById("igResultsSummary").innerHTML = `
+    <span class="badge badge-blue">COMMODITY</span>
+    <strong style="font-size:16px;">${escapeHtml(good.name)}</strong>
+    <span class="badge badge-neutral">Ref: ${escapeHtml(igState.refSystem || "(0,0,0)")} · ≤ ${igState.maxRadius.toLocaleString()} ly</span>
+    <span class="badge badge-neutral">Sec: ${escapeHtml(Array.from(igState.secs).join(", "))}</span>
+    <span class="mono tabular-nums" style="font-size:12px;color:#fde68a;">Avg ${good.avgSell.toLocaleString()} · Max ${good.maxSell.toLocaleString()} · Est. BM ~${estBmPreview.toLocaleString()} Cr</span>
+    ${ruleInfo ? `<span style="font-size:12px;color:var(--muted);">(${escapeHtml(ruleInfo)})</span>` : ""}`;
+
+  // Sort & render BUY list
+  const buys = [...igState.lastBuys];
+  buys.sort((a, b) => {
+    if (igState.buySort === "price") return a.buyPrice - b.buyPrice || a.dist - b.dist;
+    if (igState.buySort === "supply") return b.supply - a.supply || a.dist - b.dist;
+    return a.dist - b.dist || a.buyPrice - b.buyPrice;
+  });
+
+  document.getElementById("buyCount").textContent = `(${buys.length.toLocaleString()})`;
+  const buySlice = buys.slice(0, igState.buyVisible);
+  document.getElementById("buyList").innerHTML = buySlice.length === 0
+    ? `<div style="padding:24px;text-align:center;color:var(--muted);font-size:12px;">No supply stations within ${igState.maxRadius} ly. Click "← Edit Conditions" to expand radius.</div>`
+    : buySlice.map(b => {
+      const ago = formatRelativeTime(b.mktTs, nowSec, LANG);
+      const inaraUrl = `https://inara.cz/elite/starsystem/?search=${encodeURIComponent(b.sysName)}`;
+      const spanshUrl = b.id64 ? `https://spansh.co.uk/system/${b.id64}` : "https://spansh.co.uk/systems";
+      return `
+        <div class="station-card">
+          <div class="station-row">
+            <div class="station-tags">
+              <button type="button" data-copy-sys="${escapeHtml(b.sysName)}" class="sys-name-btn" title="Click to copy system name">
+                <span>${escapeHtml(b.sysName)}</span><span style="font-size:11px;color:var(--muted);font-weight:400;">❐</span>
+              </button>
+              <span class="badge badge-blue mono tabular-nums">${b.dist.toFixed(1)} ly</span>
+              <span class="badge ${isCriminalGovName(b.ownerGov) ? "badge-criminal" : "badge-neutral"}">${escapeHtml(b.ownerGov)}</span>
+              <a href="${inaraUrl}" target="_blank" rel="noopener noreferrer" class="ext-link">INARA ↗</a>
+              <a href="${spanshUrl}" target="_blank" rel="noopener noreferrer" class="ext-link">Spansh ↗</a>
+            </div>
+            <span class="mono tabular-nums" style="font-size:14px;font-weight:800;color:var(--blue-soft);">${b.buyPrice.toLocaleString()} Cr</span>
+          </div>
+          <div class="station-row">
+            <div class="station-tags">
+              <strong style="color:var(--text)">${escapeHtml(b.stName)}</strong>
+              <span class="badge badge-neutral">${escapeHtml(b.stType)}</span>
+              <span class="badge badge-blue mono">${padLabel(b.padCode)}</span>
+            </div>
+            <div class="station-tags mono tabular-nums" style="color:var(--muted)">
+              <span style="color:var(--text-soft)">Supply: <strong>${b.supply.toLocaleString()} t</strong></span>
+              <span>·</span>
+              <span>${b.distLs.toLocaleString()} ls</span>
+              <span>·</span>
+              <span class="${ago.cls}" title="${escapeHtml(ago.utc)} / ${escapeHtml(ago.local)}">${escapeHtml(ago.rel)}</span>
+            </div>
+          </div>
+        </div>`;
+    }).join("");
+
+  const buyMoreBtn = document.getElementById("buyLoadMoreBtn");
+  if (buys.length > igState.buyVisible) {
+    buyMoreBtn.style.display = "block";
+    buyMoreBtn.textContent = `Load more supply stations (${igState.buyVisible} / ${buys.length.toLocaleString()})`;
+  } else {
+    buyMoreBtn.style.display = "none";
+  }
+
+  // Re-evaluate SELL list with current settings & sort
+  const sells = igState.lastSells.map(s => {
+    const estBm = calcEstBmPrice(good.avgSell, s.tierKey, s.isDelaine, settings);
+    return { ...s, estBm, estProfit: estBm - good.minBuy };
+  }).filter(s => !settings.hideSuppressedPP || !s.ppSuppressed);
+
+  sells.sort((a, b) => {
+    if (igState.sellSort === "distance") return a.dist - b.dist || b.estProfit - a.estProfit;
+    if (igState.sellSort === "updated") return b.stTs - a.stTs || a.dist - b.dist;
+    return b.estProfit - a.estProfit || a.dist - b.dist;
+  });
+
+  document.getElementById("sellCount").textContent = `(${sells.length.toLocaleString()})`;
+  const sellSlice = sells.slice(0, igState.sellVisible);
+  document.getElementById("sellList").innerHTML = sellSlice.length === 0
+    ? `<div style="padding:24px;text-align:center;color:var(--muted);font-size:12px;">No rule-eligible Black Market targets match current filters within ${igState.maxRadius} ly.</div>`
+    : sellSlice.map(s => {
+      const stAgo = formatRelativeTime(s.stTs, nowSec, LANG);
+      const inaraUrl = `https://inara.cz/elite/starsystem/?search=${encodeURIComponent(s.sysName)}`;
+      const spanshUrl = s.id64 ? `https://spansh.co.uk/system/${s.id64}` : "https://spansh.co.uk/systems";
+      return `
+        <div class="station-card">
+          <div class="station-row">
+            <div class="station-tags">
+              <button type="button" data-copy-sys="${escapeHtml(s.sysName)}" class="sys-name-btn" title="Click to copy system name">
+                <span>${escapeHtml(s.sysName)}</span><span style="font-size:11px;color:var(--muted);font-weight:400;">❐</span>
+              </button>
+              <span class="badge badge-blue mono tabular-nums">${s.dist.toFixed(1)} ly</span>
+              <span class="badge badge-neutral">${escapeHtml(s.secName)} Sec (${getMultForTier(s.tierKey, settings)}×)</span>
+              ${s.isDelaine ? `<span class="badge badge-green">Delaine +${settings.delainePct}%</span>` : ""}
+              ${s.ppSuppressed ? `<span class="badge badge-criminal" title="Powerplay Fortified/Stronghold may suppress Black Market">PP BM Risk</span>` : ""}
+              <a href="${inaraUrl}" target="_blank" rel="noopener noreferrer" class="ext-link">INARA ↗</a>
+              <a href="${spanshUrl}" target="_blank" rel="noopener noreferrer" class="ext-link">Spansh ↗</a>
+            </div>
+            <div style="text-align:right;" class="mono tabular-nums">
+              <div style="font-size:13px;font-weight:800;color:#fde68a;">~${s.estBm.toLocaleString()} Cr</div>
+              <div style="font-size:11px;color:${s.estProfit >= 0 ? "var(--success)" : "var(--danger-text)"};">${s.estProfit >= 0 ? "+" : ""}${s.estProfit.toLocaleString()} Cr/t</div>
+            </div>
+          </div>
+          <div class="station-row">
+            <div class="station-tags">
+              <strong style="color:var(--text)">${escapeHtml(s.stName)}</strong>
+              <span class="badge badge-neutral">${escapeHtml(s.stType)}</span>
+              <span class="badge badge-blue mono">${padLabel(s.padCode)}</span>
+              <span class="badge badge-bm">BM Rule Match</span>
+              ${s.eddnBm ? `<span class="badge badge-neutral" title="Also observed in EDDN station services">EDDN BM ✓</span>` : ""}
+              ${s.eddnProhib ? `<span class="badge badge-neutral" title="Also listed in EDDN prohibitedCommodities">EDDN Prohib ✓</span>` : ""}
+              <span class="badge ${s.isDelaine ? "badge-green" : "badge-neutral"}" title="System Powerplay Faction (${escapeHtml(s.powerState)})">${escapeHtml(s.power)}</span>
+              <span class="badge badge-neutral">${escapeHtml(s.ownerGov)}</span>
+              ${s.ownerStates.map(st => `<span class="badge badge-blue">${escapeHtml(st)}</span>`).join("")}
+            </div>
+            <span class="mono tabular-nums" style="color:var(--muted)">
+              ${s.distLs.toLocaleString()} ls · <span class="${stAgo.cls}" title="${escapeHtml(stAgo.utc)} / ${escapeHtml(stAgo.local)}">${escapeHtml(stAgo.rel)}</span>
+            </span>
+          </div>
+          <div style="font-size:11px;color:var(--muted);">${escapeHtml(s.ruleText)}</div>
+        </div>`;
+    }).join("");
+
+  const sellMoreBtn = document.getElementById("sellLoadMoreBtn");
+  if (sells.length > igState.sellVisible) {
+    sellMoreBtn.style.display = "block";
+    sellMoreBtn.textContent = `Load more sell targets (${igState.sellVisible} / ${sells.length.toLocaleString()})`;
+  } else {
+    sellMoreBtn.style.display = "none";
+  }
+}
+
+// ============================================================
+// TAB 2: SYSTEMS (CROSS-STATION)
+// ============================================================
+function setSysRadius(val) {
+  const n = Math.max(1, Math.min(1000, Math.round(Number(val) || 1)));
+  sysState.maxRadius = n;
+  document.getElementById("maxRadiusRange").value = String(n);
+  document.getElementById("maxRadiusInput").value = String(n);
+  document.getElementById("radiusLabel").textContent = `${n.toLocaleString()} ly`;
+}
+
+function applySysDefaultPreset(silent = false) {
+  if (!dataset) return;
+  resetSysFilters(true);
   const criminalIds = findGovIdsByMatcher(isCriminalGovName);
 
-  if (presetName === "criminal_combo") {
-    filters.includePlanetary = true;
+  sysState.includePlanetary = true;
+  sysState.stationConditions[0].mode = "exists";
+  sysState.stationConditions[0].govMode = "is";
+  sysState.stationConditions[0].govIds = new Set(criminalIds);
 
-    // Condition #1: Any station owned by Criminal faction
-    filters.stationConditions[0].mode = "exists";
-    filters.stationConditions[0].govMode = "is";
-    filters.stationConditions[0].govIds = new Set(criminalIds);
+  sysState.stationConditions[1].mode = "exists";
+  sysState.stationConditions[1].typeIds = findDictIdsByNames("stType", ["Planetary Port", "Planetary Outpost"]);
+  sysState.stationConditions[1].govMode = "not";
+  sysState.stationConditions[1].govIds = new Set(criminalIds);
+  sysState.stationConditions[1].stateMode = "any";
+  sysState.stationConditions[1].stateIds = findDictIdsByNames("state", ["Boom", "Investment", "Public Holiday"]);
 
-    // Condition #2: Planetary Port / Planetary Outpost owned by Non-Criminal faction in Boom / Investment / Public Holiday
-    filters.stationConditions[1].mode = "exists";
-    filters.stationConditions[1].typeIds = findDictIdsByNames("stType", ["Planetary Port", "Planetary Outpost"]);
-    filters.stationConditions[1].govMode = "not";
-    filters.stationConditions[1].govIds = new Set(criminalIds);
-    filters.stationConditions[1].stateMode = "any";
-    filters.stationConditions[1].stateIds = findStateIdsByNames(["Boom", "Investment", "Public Holiday"]);
-
-    // Star System Properties: High Security
-    filters.system.secIds = findDictIdsByNames("sec", ["High"]);
-
-    setRadiusValue(250, true);
-    if (!silent) showToast(t("toastPresetCriminal"));
-  }
+  sysState.system.secIds = findDictIdsByNames("sec", ["High"]);
+  setSysRadius(250);
 
   if (!silent) {
-    renderStaticText();
-    renderAll();
+    renderSysForm();
+    showToast("Preset applied: Criminal station + Non-Criminal Planetary Port/Outpost (Boom/Investment/Public Holiday) · High Sec");
   }
 }
 
-function resetFilters(silent = false) {
-  filters.stationConditions.forEach(c => {
+function resetSysFilters(silent = false) {
+  sysState.stationConditions.forEach(c => {
     c.mode = "off";
     c.typeIds.clear();
     c.minPadCode = 0;
@@ -269,152 +587,90 @@ function resetFilters(silent = false) {
     c.stateMode = "any";
     c.stateIds.clear();
   });
-  filters.system.secIds.clear();
-  filters.system.pwrIds.clear();
-  filters.system.pwsIds.clear();
-  filters.system.algIds.clear();
-  filters.system.ecoIds.clear();
-  filters.system.govMode = "is";
-  filters.system.govIds.clear();
-  filters.system.stateMode = "any";
-  filters.system.stateIds.clear();
-  filters.popMin = 0;
-  filters.popMax = 0;
-  filters.maxDataAge = "any";
+  Object.values(sysState.system).forEach(v => { if (v instanceof Set) v.clear(); });
+  sysState.system.govMode = "is";
+  sysState.system.stateMode = "any";
+  sysState.popMin = 0;
+  sysState.popMax = 0;
+  sysState.maxDataAge = "any";
 
   document.getElementById("popMin").value = "0";
   document.getElementById("popMax").value = "0";
   document.getElementById("maxDataAge").value = "any";
-  setRadiusValue(1000, true);
+  setSysRadius(1000);
 
   if (!silent) {
-    renderAll();
-    showToast(t("toastReset"));
+    renderSysForm();
+    showToast("All system filters reset");
   }
 }
 
-function setRadiusValue(val, skipSearch = false) {
-  const n = Math.max(1, Math.min(1000, Math.round(Number(val) || 1)));
-  filters.maxRadius = n;
-  document.getElementById("maxRadiusRange").value = String(n);
-  document.getElementById("maxRadiusInput").value = String(n);
-  document.getElementById("radiusLabel").textContent = `${n.toLocaleString()} ly`;
-  if (!skipSearch) runAndRenderResults();
-}
-
-// ====== Language & Static Text Rendering ======
-function setLanguage(newLang) {
-  lang = newLang;
-  try {
-    localStorage.setItem("ed_stf_lang", lang);
-  } catch (_) {}
-  document.documentElement.lang = lang;
-  renderStaticText();
-  renderAll();
-}
-
-function renderStaticText() {
-  document.getElementById("langKoBtn").className = `seg-btn ${lang === "ko" ? "active" : ""}`;
-  document.getElementById("langEnBtn").className = `seg-btn ${lang === "en" ? "active" : ""}`;
-
-  document.querySelectorAll("[data-i18n]").forEach(el => {
-    const key = el.getAttribute("data-i18n");
-    if (key) el.textContent = t(key);
-  });
-
-  document.getElementById("refSystem").placeholder = t("placeholderRefSystem");
-
-  // Toggle planetary button text
-  const pBtn = document.getElementById("togglePlanetary");
-  pBtn.textContent = filters.includePlanetary ? t("planetaryOn") : t("planetaryOff");
-  pBtn.className = filters.includePlanetary ? "seg-btn active" : "seg-btn";
-
-  // Additional options button
-  const addBox = document.getElementById("additionalOptions");
-  const isOpen = addBox.classList.contains("open");
-  document.getElementById("additionalBtn").textContent = isOpen ? t("btnHideMore") : t("btnShowMore");
-
-  // Meta bar & footer
-  if (dataset?.meta) {
-    const dot = document.getElementById("dumpDot");
-    dot.className = isSampleMode ? "status-dot sample" : "status-dot";
-    const builtEpoch = Math.floor(Date.parse(dataset.meta.builtAt) / 1000) || 0;
-    const builtInfo = formatRelativeTime(builtEpoch, Math.floor(Date.now() / 1000), lang);
-    const label = isSampleMode ? t("dumpSampleLabel") : t("dumpLabel");
-    document.getElementById("dumpMetaText").innerHTML =
-      `${escapeHtml(label)}: <strong style="color:var(--text)" title="${escapeHtml(builtInfo.local)}">${escapeHtml(builtInfo.utc)}</strong> (${escapeHtml(t("dumpCycle"))})`;
-
-    document.getElementById("sampleNotice").classList.toggle("visible", isSampleMode);
-    document.getElementById("footerCount").textContent = t("footerCount")
-      .replace("{sys}", (dataset.meta.systemCount || 0).toLocaleString())
-      .replace("{st}", (dataset.meta.stationCount || 0).toLocaleString());
-  }
-}
-
-// ====== Dynamic Filter Rendering ======
-function renderStationConditions() {
-  const container = document.getElementById("stationConditionsContainer");
+function renderSysForm() {
   if (!dataset) return;
+  const d = dataset.dicts;
 
-  const stTypes = sortedDictEntries(dataset.dicts.stType);
-  const govs = sortedDictEntries(dataset.dicts.gov, true);
-  const states = sortedDictEntries(dataset.dicts.state);
+  const pBtn = document.getElementById("togglePlanetary");
+  pBtn.textContent = sysState.includePlanetary ? "Included (ON)" : "Orbital Only (OFF)";
+  pBtn.className = sysState.includePlanetary ? "seg-btn active" : "seg-btn";
 
-  container.innerHTML = filters.stationConditions.map((c, idx) => {
+  // Station Conditions
+  const stTypes = sortedDictEntries(d.stType);
+  const govs = sortedDictEntries(d.gov, true);
+  const states = sortedDictEntries(d.state);
+
+  document.getElementById("stationConditionsContainer").innerHTML = sysState.stationConditions.map((c, idx) => {
     const isOff = c.mode === "off";
-    const title = idx === 0 ? t("cond1Title") : t("cond2Title");
-    const sub = idx === 0 ? t("cond1Sub") : t("cond2Sub");
+    const title = idx === 0 ? "STATION CONDITION #1" : "STATION CONDITION #2";
+    const sub = idx === 0 ? "e.g., Station owned by Criminal faction" : "e.g., Planetary Port / Outpost owned by Non-Criminal faction";
 
     return `
       <div class="sub-card ${isOff ? "is-off" : ""}">
         <div class="sub-card-head">
           <div>
-            <div class="cond-title">${escapeHtml(title)}</div>
-            <div class="cond-sub">${escapeHtml(sub)}</div>
+            <div class="cond-title">${title}</div>
+            <div class="cond-sub">${sub}</div>
           </div>
           <div class="seg-group">
-            <button data-action="condMode" data-idx="${idx}" data-val="exists" class="seg-btn ${c.mode === "exists" ? "active" : ""}">${escapeHtml(t("modeExists"))}</button>
-            <button data-action="condMode" data-idx="${idx}" data-val="not_exists" class="seg-btn ${c.mode === "not_exists" ? "active-danger" : ""}">${escapeHtml(t("modeNotExists"))}</button>
-            <button data-action="condMode" data-idx="${idx}" data-val="off" class="seg-btn ${c.mode === "off" ? "active-neutral" : ""}">${escapeHtml(t("modeOff"))}</button>
+            <button type="button" data-action="condMode" data-idx="${idx}" data-val="exists" class="seg-btn ${c.mode === "exists" ? "active" : ""}">Exists</button>
+            <button type="button" data-action="condMode" data-idx="${idx}" data-val="not_exists" class="seg-btn ${c.mode === "not_exists" ? "active-danger" : ""}">None</button>
+            <button type="button" data-action="condMode" data-idx="${idx}" data-val="off" class="seg-btn ${c.mode === "off" ? "active-neutral" : ""}">Off</button>
           </div>
         </div>
 
         <div class="sub-card-body condition-stack ${isOff ? "disabled" : ""}">
-          <!-- Station Type -->
           <div class="field cond-group">
             <div class="field-label-row">
-              <span class="field-label soft">${escapeHtml(t("labelStationType"))}</span>
+              <span class="field-label soft">Station type</span>
               <div style="display:flex;gap:8px;align-items:center;">
-                <button data-action="condStarports" data-idx="${idx}" class="link-btn accent">${escapeHtml(t("btnStarportsOnly"))}</button>
+                <button type="button" data-action="condStarports" data-idx="${idx}" class="link-btn accent">Starports only</button>
                 <span style="color:var(--muted)">·</span>
-                <button data-action="condClear" data-idx="${idx}" data-key="typeIds" class="link-btn">${escapeHtml(t("btnAll"))}</button>
+                <button type="button" data-action="condClear" data-idx="${idx}" data-key="typeIds" class="link-btn">All</button>
               </div>
             </div>
             <div class="chip-list">
               ${stTypes.map(item => {
-                const disabled = !filters.includePlanetary && PLANETARY_TYPE_NAMES.has(item.name);
+                const disabled = !sysState.includePlanetary && PLANETARY_TYPE_NAMES.has(item.name);
                 const active = c.typeIds.has(item.id);
                 const shortName = item.name.replace(" Starport", "");
-                return `<button data-action="condToggle" data-idx="${idx}" data-key="typeIds" data-id="${item.id}" ${disabled ? "disabled" : ""}
+                return `<button type="button" data-action="condToggle" data-idx="${idx}" data-key="typeIds" data-id="${item.id}" ${disabled ? "disabled" : ""}
                   class="chip ${active && !disabled ? "active" : ""}">${escapeHtml(shortName)}</button>`;
               }).join("")}
             </div>
           </div>
 
-          <!-- Pad, Arrival Distance, Black Market -->
           <div class="cond-group mini-grid-3">
             <div class="field">
-              <label class="field-label soft">${escapeHtml(t("labelMinPad"))}</label>
+              <label class="field-label soft">Min. landing pad</label>
               <select data-action="condSelect" data-idx="${idx}" data-field="minPadCode" class="input-select compact">
-                <option value="0" ${c.minPadCode === 0 ? "selected" : ""}>${escapeHtml(t("padAny"))}</option>
-                <option value="2" ${c.minPadCode === 2 ? "selected" : ""}>${escapeHtml(t("padM"))}</option>
-                <option value="3" ${c.minPadCode === 3 ? "selected" : ""}>${escapeHtml(t("padL"))}</option>
+                <option value="0" ${c.minPadCode === 0 ? "selected" : ""}>Any</option>
+                <option value="2" ${c.minPadCode === 2 ? "selected" : ""}>Medium+</option>
+                <option value="3" ${c.minPadCode === 3 ? "selected" : ""}>Large</option>
               </select>
             </div>
             <div class="field">
-              <label class="field-label soft">${escapeHtml(t("labelMaxDistLs"))}</label>
+              <label class="field-label soft">Max. station distance</label>
               <select data-action="condSelect" data-idx="${idx}" data-field="maxDistLs" class="input-select compact">
-                <option value="0" ${c.maxDistLs === 0 ? "selected" : ""}>${escapeHtml(t("distAny"))}</option>
+                <option value="0" ${c.maxDistLs === 0 ? "selected" : ""}>Any</option>
                 <option value="500" ${c.maxDistLs === 500 ? "selected" : ""}>≤ 500 ls</option>
                 <option value="1000" ${c.maxDistLs === 1000 ? "selected" : ""}>≤ 1,000 ls</option>
                 <option value="2500" ${c.maxDistLs === 2500 ? "selected" : ""}>≤ 2,500 ls</option>
@@ -423,23 +679,22 @@ function renderStationConditions() {
               </select>
             </div>
             <div class="field">
-              <label class="field-label soft">${escapeHtml(t("labelBlackMarket"))}</label>
+              <label class="field-label soft">Black Market</label>
               <select data-action="condBm" data-idx="${idx}" class="input-select compact">
-                <option value="0" ${!c.blackMarketOnly ? "selected" : ""}>${escapeHtml(t("bmAny"))}</option>
-                <option value="1" ${c.blackMarketOnly ? "selected" : ""}>${escapeHtml(t("bmOnly"))}</option>
+                <option value="0" ${!c.blackMarketOnly ? "selected" : ""}>Any</option>
+                <option value="1" ${c.blackMarketOnly ? "selected" : ""}>Has Black Market</option>
               </select>
             </div>
           </div>
 
-          <!-- Owner Government -->
           <div class="field cond-group">
             <div class="field-label-row">
-              <span class="field-label soft">${escapeHtml(t("labelOwnerGov"))}</span>
+              <span class="field-label soft">Owner government</span>
               <div style="display:flex;gap:8px;align-items:center;">
-                <button data-action="condClear" data-idx="${idx}" data-key="govIds" class="link-btn">${escapeHtml(t("btnAll"))}</button>
+                <button type="button" data-action="condClear" data-idx="${idx}" data-key="govIds" class="link-btn">All</button>
                 <div class="seg-group">
-                  <button data-action="condField" data-idx="${idx}" data-field="govMode" data-val="is" class="seg-btn ${c.govMode === "is" ? "active" : ""}">Is</button>
-                  <button data-action="condField" data-idx="${idx}" data-field="govMode" data-val="not" class="seg-btn ${c.govMode === "not" ? "active-danger" : ""}">Not</button>
+                  <button type="button" data-action="condField" data-idx="${idx}" data-field="govMode" data-val="is" class="seg-btn ${c.govMode === "is" ? "active" : ""}">Is</button>
+                  <button type="button" data-action="condField" data-idx="${idx}" data-field="govMode" data-val="not" class="seg-btn ${c.govMode === "not" ? "active-danger" : ""}">Not</button>
                 </div>
               </div>
             </div>
@@ -447,21 +702,20 @@ function renderStationConditions() {
               ${govs.map(g => {
                 const active = c.govIds.has(g.id);
                 const cls = active ? (c.govMode === "not" ? "exclude" : "active") : "";
-                return `<button data-action="condToggle" data-idx="${idx}" data-key="govIds" data-id="${g.id}" ${tipAttr(g.name)} class="chip ${cls}">${escapeHtml(g.name)}</button>`;
+                return `<button type="button" data-action="condToggle" data-idx="${idx}" data-key="govIds" data-id="${g.id}" class="chip ${cls}">${escapeHtml(g.name)}</button>`;
               }).join("")}
             </div>
           </div>
 
-          <!-- Owner Faction State -->
           <div class="field cond-group">
             <div class="field-label-row">
-              <span class="field-label soft">${escapeHtml(t("labelOwnerState"))}</span>
+              <span class="field-label soft">Owner faction state</span>
               <div style="display:flex;gap:8px;align-items:center;">
-                <button data-action="condClear" data-idx="${idx}" data-key="stateIds" class="link-btn">${escapeHtml(t("btnAll"))}</button>
+                <button type="button" data-action="condClear" data-idx="${idx}" data-key="stateIds" class="link-btn">All</button>
                 <div class="seg-group">
-                  <button data-action="condField" data-idx="${idx}" data-field="stateMode" data-val="all" class="seg-btn ${c.stateMode === "all" ? "active" : ""}">All</button>
-                  <button data-action="condField" data-idx="${idx}" data-field="stateMode" data-val="any" class="seg-btn ${c.stateMode === "any" ? "active" : ""}">Any</button>
-                  <button data-action="condField" data-idx="${idx}" data-field="stateMode" data-val="none" class="seg-btn ${c.stateMode === "none" ? "active-danger" : ""}">None</button>
+                  <button type="button" data-action="condField" data-idx="${idx}" data-field="stateMode" data-val="all" class="seg-btn ${c.stateMode === "all" ? "active" : ""}">All</button>
+                  <button type="button" data-action="condField" data-idx="${idx}" data-field="stateMode" data-val="any" class="seg-btn ${c.stateMode === "any" ? "active" : ""}">Any</button>
+                  <button type="button" data-action="condField" data-idx="${idx}" data-field="stateMode" data-val="none" class="seg-btn ${c.stateMode === "none" ? "active-danger" : ""}">None</button>
                 </div>
               </div>
             </div>
@@ -469,87 +723,97 @@ function renderStationConditions() {
               ${states.map(s => {
                 const active = c.stateIds.has(s.id);
                 const cls = active ? (c.stateMode === "none" ? "exclude" : "active") : "";
-                return `<button data-action="condToggle" data-idx="${idx}" data-key="stateIds" data-id="${s.id}" ${tipAttr(s.name)} class="chip ${cls}">${escapeHtml(s.name)}</button>`;
+                return `<button type="button" data-action="condToggle" data-idx="${idx}" data-key="stateIds" data-id="${s.id}" class="chip ${cls}">${escapeHtml(s.name)}</button>`;
               }).join("")}
             </div>
           </div>
         </div>
       </div>`;
   }).join("");
-}
-
-function renderSysChips(containerId, items, setKey, isDangerMode = false) {
-  const el = document.getElementById(containerId);
-  const selected = filters.system[setKey];
-  el.innerHTML = items.map(item => {
-    const active = selected.has(item.id);
-    const cls = active ? (isDangerMode ? "exclude" : "active") : "";
-    return `<button data-action="sysToggle" data-key="${setKey}" data-id="${item.id}" ${tipAttr(item.name)} class="chip ${cls}">${escapeHtml(item.name)}</button>`;
-  }).join("");
-}
-
-function renderSystemFilters() {
-  if (!dataset) return;
-  const d = dataset.dicts;
 
   renderSysChips("securityChips", sortedDictEntries(d.sec, true), "secIds");
   renderSysChips("powerChips", sortedDictEntries(d.pwr), "pwrIds");
   renderSysChips("powerStateChips", sortedDictEntries(d.pws), "pwsIds");
-  renderSysChips("sysGovChips", sortedDictEntries(d.gov, true), "govIds", filters.system.govMode === "not");
-  renderSysChips("sysStateChips", sortedDictEntries(d.state), "stateIds", filters.system.stateMode === "none");
+  renderSysChips("sysGovChips", sortedDictEntries(d.gov, true), "govIds", sysState.system.govMode === "not");
+  renderSysChips("sysStateChips", sortedDictEntries(d.state), "stateIds", sysState.system.stateMode === "none");
   renderSysChips("allegianceChips", sortedDictEntries(d.alg, true), "algIds");
   renderSysChips("economyChips", sortedDictEntries(d.eco, true), "ecoIds");
 
-  document.getElementById("sysGovIs").className = `seg-btn ${filters.system.govMode === "is" ? "active" : ""}`;
-  document.getElementById("sysGovNot").className = `seg-btn ${filters.system.govMode === "not" ? "active-danger" : ""}`;
-  document.getElementById("sysStateAll").className = `seg-btn ${filters.system.stateMode === "all" ? "active" : ""}`;
-  document.getElementById("sysStateAny").className = `seg-btn ${filters.system.stateMode === "any" ? "active" : ""}`;
-  document.getElementById("sysStateNone").className = `seg-btn ${filters.system.stateMode === "none" ? "active-danger" : ""}`;
+  document.getElementById("sysGovIs").className = `seg-btn ${sysState.system.govMode === "is" ? "active" : ""}`;
+  document.getElementById("sysGovNot").className = `seg-btn ${sysState.system.govMode === "not" ? "active-danger" : ""}`;
+  document.getElementById("sysStateAll").className = `seg-btn ${sysState.system.stateMode === "all" ? "active" : ""}`;
+  document.getElementById("sysStateAny").className = `seg-btn ${sysState.system.stateMode === "any" ? "active" : ""}`;
+  document.getElementById("sysStateNone").className = `seg-btn ${sysState.system.stateMode === "none" ? "active-danger" : ""}`;
 }
 
-// ====== Search & Result Rendering ======
-function runAndRenderResults(scrollToList = false) {
+function renderSysChips(containerId, items, setKey, isDanger = false) {
+  const selected = sysState.system[setKey];
+  document.getElementById(containerId).innerHTML = items.map(item => {
+    const active = selected.has(item.id);
+    const cls = active ? (isDanger ? "exclude" : "active") : "";
+    return `<button type="button" data-action="sysToggle" data-key="${setKey}" data-id="${item.id}" class="chip ${cls}">${escapeHtml(item.name)}</button>`;
+  }).join("");
+}
+
+function executeSystemSearch() {
   if (!dataset) return;
-  visibleLimit = PAGE_SIZE;
-  const { results, refFound } = executeSearch(dataset, refLookup, filters);
-  lastResults = results;
+  sysState.viewMode = "results";
+  sysState.visibleLimit = PAGE_SIZE;
+
+  const { results, refFound } = executeSearch(dataset, refLookup, sysState);
+  sysState.lastResults = results;
 
   const refWarn = document.getElementById("refWarn");
-  refWarn.style.display = refFound || !filters.refSystem.trim() ? "none" : "block";
-  refWarn.textContent = t("refNotFound");
+  refWarn.style.display = refFound || !sysState.refSystem.trim() ? "none" : "block";
+  refWarn.textContent = "Reference system not found; calculating distance from (0, 0, 0).";
 
-  renderResultsList();
-  if (scrollToList) {
-    document.getElementById("resultsSection").scrollIntoView({ behavior: "smooth", block: "start" });
-  }
+  document.getElementById("sysFormView").style.display = "none";
+  document.getElementById("sysResultsView").style.display = "flex";
+  renderSystemResults();
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-function renderResultsList() {
-  const dicts = dataset.dicts;
-  const total = lastResults.length;
-  const nowSec = Math.floor(Date.now() / 1000);
+function backToSystemForm() {
+  sysState.viewMode = "form";
+  document.getElementById("sysResultsView").style.display = "none";
+  document.getElementById("sysFormView").style.display = "block";
+}
 
-  document.getElementById("resultCount").textContent = `${total.toLocaleString()} ${t("countUnit")}`;
-  document.getElementById("searchBtnBadge").textContent = `${total.toLocaleString()} ${t("systemsUnit")}`;
-  document.getElementById("activeSummary").textContent =
-    `${t("summaryPrefix")}: ${filters.refSystem || "(0,0,0)"} · ${t("summaryRadius")} ≤ ${filters.maxRadius.toLocaleString()} ly`;
+function renderSystemResults() {
+  const dicts = dataset.dicts;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const results = [...sysState.lastResults];
+
+  results.sort((a, b) => {
+    if (sysState.sortBy === "population") return b.sys[5] - a.sys[5] || a.dist - b.dist;
+    if (sysState.sortBy === "updated") return b.sys[14] - a.sys[14] || a.dist - b.dist;
+    if (sysState.sortBy === "station_updated") return b.latestStTs - a.latestStTs || a.dist - b.dist;
+    return a.dist - b.dist;
+  });
+
+  const secNames = Array.from(sysState.system.secIds).map(id => dicts.sec[id]).filter(Boolean);
+  document.getElementById("sysResultsSummary").innerHTML = `
+    <span class="badge badge-blue">RESULTS</span>
+    <strong style="font-size:15px;" class="mono tabular-nums">${results.length.toLocaleString()} systems found</strong>
+    <span class="badge badge-neutral">Ref: ${escapeHtml(sysState.refSystem || "(0,0,0)")} · ≤ ${sysState.maxRadius.toLocaleString()} ly</span>
+    ${secNames.length ? `<span class="badge badge-neutral">Sec: ${escapeHtml(secNames.join(", "))}</span>` : ""}`;
 
   const listEl = document.getElementById("resultsList");
   const loadMoreBtn = document.getElementById("loadMoreBtn");
 
-  if (total === 0) {
+  if (results.length === 0) {
     listEl.innerHTML = `
       <div class="empty-state">
-        <div style="font-size:14px;font-weight:700;margin-bottom:4px;">${escapeHtml(t("emptyTitle"))}</div>
-        <div style="font-size:12px;color:var(--muted);">${escapeHtml(t("emptyHint"))}</div>
+        <div style="font-size:14px;font-weight:700;margin-bottom:4px;">No star systems match your criteria</div>
+        <div style="font-size:12px;color:var(--muted);">Click "← Edit Search Conditions" to expand radius or relax filters.</div>
       </div>`;
     loadMoreBtn.style.display = "none";
     return;
   }
 
-  const slice = lastResults.slice(0, visibleLimit);
-  const cond1 = filters.stationConditions[0];
-  const cond2 = filters.stationConditions[1];
+  const slice = results.slice(0, sysState.visibleLimit);
+  const cond1 = sysState.stationConditions[0];
+  const cond2 = sysState.stationConditions[1];
   const bothOff = cond1.mode === "off" && cond2.mode === "off";
 
   const renderStationCard = (st) => {
@@ -557,8 +821,7 @@ function renderResultsList() {
     const ownerName = dicts.fac[st[4]] || "Unknown";
     const ownerGov = dicts.gov[st[5]] || "None";
     const ownerStates = decodeStateMask(st[6], dicts.state);
-    const stAgo = formatRelativeTime(st[7], nowSec, lang);
-    const isCrim = isCriminalGovName(ownerGov);
+    const stAgo = formatRelativeTime(st[7], nowSec, LANG);
 
     return `
       <div class="station-item">
@@ -574,29 +837,29 @@ function renderResultsList() {
         <div class="station-row" style="color:var(--muted)">
           <div class="station-tags">
             <span style="color:var(--text-soft)">${escapeHtml(ownerName)}</span>
-            <span class="badge ${isCrim ? "badge-criminal" : "badge-neutral"}" ${tipAttr(ownerGov)}>${escapeHtml(ownerGov)}</span>
-            ${ownerStates.map(s => `<span class="badge badge-blue" ${tipAttr(s)}>${escapeHtml(s)}</span>`).join("")}
+            <span class="badge ${isCriminalGovName(ownerGov) ? "badge-criminal" : "badge-neutral"}">${escapeHtml(ownerGov)}</span>
+            ${ownerStates.map(s => `<span class="badge badge-blue">${escapeHtml(s)}</span>`).join("")}
           </div>
           <span class="tabular-nums ${stAgo.cls}" title="${escapeHtml(stAgo.utc)} / ${escapeHtml(stAgo.local)}">
-            ${escapeHtml(t("stUpdated"))} ${escapeHtml(stAgo.rel)}
+            Updated ${escapeHtml(stAgo.rel)}
           </span>
         </div>
       </div>`;
   };
 
-  const renderCondBlock = (cond, titleKey, accentColor, matchedMap) => {
+  const renderCondBlock = (cond, title, color, matchedMap) => {
     if (cond.mode === "off") return "";
     if (cond.mode === "not_exists") {
       return `
         <div class="station-group-box">
-          <div class="station-group-title" style="color:${accentColor}">${escapeHtml(t(titleKey))} (${escapeHtml(t("condNotExistsMet"))})</div>
-          <div style="font-size:12px;color:var(--muted)">${escapeHtml(t("condNotExistsDesc"))}</div>
+          <div class="station-group-title" style="color:${color}">${title} (Excluded condition met)</div>
+          <div style="font-size:12px;color:var(--muted)">0 matching stations in this system</div>
         </div>`;
     }
     const sts = matchedMap[cond.id] || [];
     return `
       <div class="station-group-box">
-        <div class="station-group-title" style="color:${accentColor}">${escapeHtml(t(titleKey))} · ${escapeHtml(t("matchedLabel"))} (${sts.length})</div>
+        <div class="station-group-title" style="color:${color}">${title} · matched (${sts.length})</div>
         ${sts.map(renderStationCard).join("")}
       </div>`;
   };
@@ -614,56 +877,57 @@ function renderResultsList() {
     const cfGov = dicts.gov[sys[12]] || "None";
     const cfStates = decodeStateMask(sys[13], dicts.state);
 
-    const sysAgo = formatRelativeTime(sys[14], nowSec, lang);
-    const pwrAgo = formatRelativeTime(sys[15], nowSec, lang);
-    const facAgo = formatRelativeTime(sys[16], nowSec, lang);
+    const sysAgo = formatRelativeTime(sys[14], nowSec, LANG);
+    const pwrAgo = formatRelativeTime(sys[15], nowSec, LANG);
+    const facAgo = formatRelativeTime(sys[16], nowSec, LANG);
 
     const inaraUrl = `https://inara.cz/elite/starsystem/?search=${encodeURIComponent(sysName)}`;
-    const spanshUrl = id64 ? `https://spansh.co.uk/system/${id64}` : `https://spansh.co.uk/systems`;
+    const spanshUrl = id64 ? `https://spansh.co.uk/system/${id64}` : "https://spansh.co.uk/systems";
 
     const allStations = (sys[17] || []).filter(st => {
       const typeName = dicts.stType[st[1]] || "";
-      return filters.includePlanetary || !PLANETARY_TYPE_NAMES.has(typeName);
+      return sysState.includePlanetary || !PLANETARY_TYPE_NAMES.has(typeName);
     });
 
     return `
       <article class="result-card">
         <div class="result-top">
           <div class="result-left">
-            <button data-action="copySys" data-name="${escapeHtml(sysName)}" class="sys-name-btn" title="${escapeHtml(t("copyTooltip"))}">
+            <button type="button" data-copy-sys="${escapeHtml(sysName)}" class="sys-name-btn" title="Click to copy system name">
               <span>${escapeHtml(sysName)}</span>
               <span style="font-size:12px;color:var(--muted);font-weight:400;">❐</span>
             </button>
             <span class="badge badge-blue mono tabular-nums">${dist.toFixed(1)} ly</span>
-            <span class="badge badge-neutral" ${tipAttr(sec)}>${escapeHtml(sec)} Sec</span>
+            <span class="badge badge-neutral">${escapeHtml(sec)} Sec</span>
             <span class="badge badge-neutral tabular-nums">Pop ${formatPop(pop)}</span>
             <a href="${inaraUrl}" target="_blank" rel="noopener noreferrer" class="ext-link">INARA ↗</a>
             <a href="${spanshUrl}" target="_blank" rel="noopener noreferrer" class="ext-link">Spansh ↗</a>
           </div>
           <div class="result-left" style="font-size:12px;">
-            <span class="badge badge-neutral" title="${escapeHtml(t("pwrUpdated"))}: ${escapeHtml(pwrAgo.utc)} / ${escapeHtml(pwrAgo.local)}">
+            <span class="badge badge-neutral" title="Power: ${escapeHtml(pwrAgo.utc)} / ${escapeHtml(pwrAgo.local)}">
               <strong style="color:var(--text)">${escapeHtml(pwr)}</strong>
               <span style="color:var(--muted)">· ${escapeHtml(pws)}</span>
               <span class="${pwrAgo.cls} tabular-nums">(${escapeHtml(pwrAgo.rel)})</span>
             </span>
-            <span class="${sysAgo.cls} tabular-nums" title="${escapeHtml(t("sysUpdated"))}: ${escapeHtml(sysAgo.utc)} / ${escapeHtml(sysAgo.local)}">
-              ${escapeHtml(t("sysUpdated"))}: <strong>${escapeHtml(sysAgo.rel)}</strong>
+            <span class="${sysAgo.cls} tabular-nums" title="System: ${escapeHtml(sysAgo.utc)} / ${escapeHtml(sysAgo.local)}">
+              System: <strong>${escapeHtml(sysAgo.rel)}</strong>
             </span>
           </div>
         </div>
 
         <div class="result-faction-strip">
           <div class="station-tags">
-            <span style="color:var(--muted)">${escapeHtml(t("controllingFaction"))}:</span>
+            <span style="color:var(--muted)">Controlling Faction:</span>
             <strong style="color:var(--text)">${escapeHtml(cfFac)}</strong>
-            <span class="badge ${isCriminalGovName(cfGov) ? "badge-criminal" : "badge-neutral"}" ${tipAttr(cfGov)}>${escapeHtml(cfGov)}</span>
+            <span class="badge ${pwr === "Archon Delaine" ? "badge-green" : "badge-neutral"}" title="System Powerplay Faction (${escapeHtml(pws)})">${escapeHtml(pwr)}</span>
+            <span class="badge ${isCriminalGovName(cfGov) ? "badge-criminal" : "badge-neutral"}">${escapeHtml(cfGov)}</span>
             <span style="color:var(--muted)">·</span>
-            ${cfStates.map(s => `<span class="badge badge-blue" ${tipAttr(s)}>${escapeHtml(s)}</span>`).join("")}
+            ${cfStates.map(s => `<span class="badge badge-blue">${escapeHtml(s)}</span>`).join("")}
           </div>
           <div style="display:flex;gap:10px;align-items:center;color:var(--muted);">
             <span>${escapeHtml(alg)} · ${escapeHtml(eco)}</span>
-            <span class="${facAgo.cls} tabular-nums" title="${escapeHtml(t("facUpdated"))}: ${escapeHtml(facAgo.utc)} / ${escapeHtml(facAgo.local)}">
-              ${escapeHtml(t("facUpdated"))} ${escapeHtml(facAgo.rel)}
+            <span class="${facAgo.cls} tabular-nums" title="Factions: ${escapeHtml(facAgo.utc)} / ${escapeHtml(facAgo.local)}">
+              Factions ${escapeHtml(facAgo.rel)}
             </span>
           </div>
         </div>
@@ -671,161 +935,239 @@ function renderResultsList() {
         <div class="result-stations">
           ${bothOff ? `
             <div class="station-group-box">
-              <div class="station-group-title" style="color:var(--text-soft)">${escapeHtml(t("allDockableStations"))} (${allStations.length})</div>
+              <div class="station-group-title" style="color:var(--text-soft)">Dockable stations (${allStations.length})</div>
               <div class="grid-2">${allStations.map(renderStationCard).join("")}</div>
             </div>
           ` : `
             <div class="grid-2">
-              ${renderCondBlock(cond1, "cond1Title", "var(--blue-text)", matchedByCond)}
-              ${renderCondBlock(cond2, "cond2Title", "var(--text-soft)", matchedByCond)}
+              ${renderCondBlock(cond1, "STATION CONDITION #1", "var(--blue-text)", matchedByCond)}
+              ${renderCondBlock(cond2, "STATION CONDITION #2", "var(--text-soft)", matchedByCond)}
             </div>
           `}
         </div>
       </article>`;
   }).join("");
 
-  if (total > visibleLimit) {
+  if (results.length > sysState.visibleLimit) {
     loadMoreBtn.style.display = "block";
-    loadMoreBtn.textContent = `${t("loadMore")} (${t("showingOf")} ${visibleLimit.toLocaleString()} / ${total.toLocaleString()})`;
+    loadMoreBtn.textContent = `Load more results (Showing ${sysState.visibleLimit.toLocaleString()} / ${results.length.toLocaleString()})`;
   } else {
     loadMoreBtn.style.display = "none";
   }
 }
 
-function renderAll() {
-  renderStationConditions();
-  renderSystemFilters();
-  runAndRenderResults();
+// ============================================================
+// SETTINGS MODAL
+// ============================================================
+function openSettings() {
+  document.getElementById("setLowMult").value = settings.lowMult;
+  document.getElementById("setMedMult").value = settings.medMult;
+  document.getElementById("setHighMult").value = settings.highMult;
+  document.getElementById("setDelainePct").value = settings.delainePct;
+  document.getElementById("setHideSuppressed").checked = settings.hideSuppressedPP;
+  document.getElementById("setPreviewDelaine").checked = settings.previewDelaine;
+  pickPreviewTier(settings.previewTier);
+  document.getElementById("settingsModal").classList.add("open");
 }
 
-// ====== Event Binding ======
-function bindEvents() {
-  document.getElementById("langKoBtn").addEventListener("click", () => setLanguage("ko"));
-  document.getElementById("langEnBtn").addEventListener("click", () => setLanguage("en"));
-  document.getElementById("presetCriminalBtn").addEventListener("click", () => applyPreset("criminal_combo"));
-  document.getElementById("resetBtn").addEventListener("click", () => resetFilters());
+function closeSettings() {
+  document.getElementById("settingsModal").classList.remove("open");
+}
 
-  // Reference System Autocomplete
-  const refInput = document.getElementById("refSystem");
-  const refBox = document.getElementById("refSuggestions");
+function pickPreviewTier(tier) {
+  draftPreviewTier = tier;
+  document.querySelectorAll("#setPreviewTierGroup [data-tier]").forEach(btn => {
+    btn.className = "seg-btn" + (btn.getAttribute("data-tier") === tier ? " active" : "");
+  });
+}
 
-  function updateAutocomplete() {
+function applySavedSettings() {
+  settings = {
+    lowMult: clampNum(document.getElementById("setLowMult").value, 0.1, 10, DEFAULT_SETTINGS.lowMult),
+    medMult: clampNum(document.getElementById("setMedMult").value, 0.1, 10, DEFAULT_SETTINGS.medMult),
+    highMult: clampNum(document.getElementById("setHighMult").value, 0.1, 10, DEFAULT_SETTINGS.highMult),
+    delainePct: clampNum(document.getElementById("setDelainePct").value, 0, 200, DEFAULT_SETTINGS.delainePct),
+    previewTier: draftPreviewTier,
+    hideSuppressedPP: document.getElementById("setHideSuppressed").checked,
+    previewDelaine: document.getElementById("setPreviewDelaine").checked
+  };
+  saveSettings(settings);
+  closeSettings();
+  renderIgForm();
+  if (igState.viewMode === "results") renderIllegalResults();
+  showToast("Settings saved & Black Market prices updated");
+}
+
+function resetSettingsToDefaults() {
+  settings = { ...DEFAULT_SETTINGS };
+  saveSettings(settings);
+  openSettings();
+  renderIgForm();
+  if (igState.viewMode === "results") renderIllegalResults();
+  showToast("Reset to default multipliers");
+}
+
+// ====== Autocomplete Helper (Shared by both tabs) ======
+function bindAutocomplete(inputId, boxId, onUpdate) {
+  const input = document.getElementById(inputId);
+  const box = document.getElementById(boxId);
+
+  function show() {
     if (!dataset) return;
-    const val = refInput.value;
-    filters.refSystem = val;
+    const val = input.value;
+    onUpdate(val);
     const matches = searchSystemNames(dataset, val, 10);
     if (matches.length === 0 || (matches.length === 1 && matches[0][1].toLowerCase() === val.trim().toLowerCase())) {
-      refBox.classList.remove("open");
-      runAndRenderResults();
+      box.classList.remove("open");
       return;
     }
-    refBox.innerHTML = matches.map(s => `
+    box.innerHTML = matches.map(s => `
       <button type="button" data-pick="${escapeHtml(s[1])}" class="autocomplete-item">
         <strong>${escapeHtml(s[1])}</strong>
         <span class="mono" style="color:var(--muted)">${s[2].toFixed(0)}, ${s[3].toFixed(0)}, ${s[4].toFixed(0)}</span>
       </button>`).join("");
-    refBox.classList.add("open");
+    box.classList.add("open");
   }
 
-  refInput.addEventListener("input", updateAutocomplete);
-  refInput.addEventListener("focus", updateAutocomplete);
-  refBox.addEventListener("click", (e) => {
+  input.addEventListener("input", show);
+  input.addEventListener("focus", show);
+  box.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-pick]");
     if (!btn) return;
     const picked = btn.getAttribute("data-pick");
-    refInput.value = picked;
-    filters.refSystem = picked;
-    refBox.classList.remove("open");
-    runAndRenderResults();
+    input.value = picked;
+    onUpdate(picked);
+    box.classList.remove("open");
   });
 
   document.addEventListener("click", (e) => {
-    if (!e.target.closest("#refSystem") && !e.target.closest("#refSuggestions")) {
-      refBox.classList.remove("open");
+    if (!e.target.closest(`#${inputId}`) && !e.target.closest(`#${boxId}`)) {
+      box.classList.remove("open");
     }
   });
+}
 
-  // Radius slider & number
-  document.getElementById("maxRadiusRange").addEventListener("input", (e) => setRadiusValue(e.target.value));
-  document.getElementById("maxRadiusInput").addEventListener("input", (e) => setRadiusValue(e.target.value));
+// ====== Event Binding ======
+function bindEvents() {
+  // Tabs
+  document.getElementById("tabIllegalBtn").addEventListener("click", () => switchTab("illegal"));
+  document.getElementById("tabSystemsBtn").addEventListener("click", () => switchTab("systems"));
 
-  // Planetary toggle & max data age
+  // Settings Modal
+  document.getElementById("openSettingsBtn").addEventListener("click", openSettings);
+  document.getElementById("inlineSettingsBtn").addEventListener("click", openSettings);
+  document.getElementById("closeSettingsBtn").addEventListener("click", closeSettings);
+  document.getElementById("cancelSettingsBtn").addEventListener("click", closeSettings);
+  document.getElementById("saveSettingsBtn").addEventListener("click", applySavedSettings);
+  document.getElementById("resetSettingsBtn").addEventListener("click", resetSettingsToDefaults);
+  document.getElementById("settingsModal").addEventListener("click", (e) => {
+    if (e.target.id === "settingsModal") closeSettings();
+  });
+  document.getElementById("setPreviewTierGroup").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tier]");
+    if (btn) pickPreviewTier(btn.getAttribute("data-tier"));
+  });
+
+  // Tab 1: Illegal Goods Form Controls
+  bindAutocomplete("igRefSystem", "igRefSuggestions", (val) => { igState.refSystem = val; });
+  document.getElementById("igRadiusRange").addEventListener("input", (e) => setIgRadius(e.target.value));
+  document.getElementById("igRadiusInput").addEventListener("input", (e) => setIgRadius(e.target.value));
+  document.getElementById("igMinPad").addEventListener("change", (e) => { igState.minPadCode = Number(e.target.value) || 0; });
+  document.getElementById("igMaxLs").addEventListener("change", (e) => { igState.maxDistLs = Number(e.target.value) || 0; });
+  document.getElementById("igSellState").addEventListener("change", (e) => { igState.sellState = e.target.value; });
+
+  document.getElementById("igSecChips").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ig-sec]");
+    if (!btn) return;
+    const s = btn.getAttribute("data-ig-sec");
+    igState.secs.has(s) ? igState.secs.delete(s) : igState.secs.add(s);
+    if (igState.secs.size === 0) igState.secs.add(s);
+    renderIgForm();
+  });
+
+  document.getElementById("igCatChips").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ig-cat]");
+    if (!btn) return;
+    igState.category = btn.getAttribute("data-ig-cat");
+    renderIgForm();
+  });
+
+  document.getElementById("goodsTableBody").addEventListener("click", (e) => {
+    const row = e.target.closest("[data-good-row]");
+    if (!row) return;
+    igState.selectedSymbol = row.getAttribute("data-good-row");
+    renderIgForm();
+  });
+
+  document.getElementById("goodsTableBody").addEventListener("dblclick", (e) => {
+    const row = e.target.closest("[data-good-row]");
+    if (!row) return;
+    igState.selectedSymbol = row.getAttribute("data-good-row");
+    renderIgForm();
+    executeIllegalSearch();
+  });
+
+  document.getElementById("igSearchBtn").addEventListener("click", executeIllegalSearch);
+  document.getElementById("igEditBtn").addEventListener("click", backToIllegalForm);
+  document.getElementById("buySort").addEventListener("change", (e) => { igState.buySort = e.target.value; renderIllegalResults(); });
+  document.getElementById("sellSort").addEventListener("change", (e) => { igState.sellSort = e.target.value; renderIllegalResults(); });
+  document.getElementById("buyLoadMoreBtn").addEventListener("click", () => { igState.buyVisible += ROUTE_PAGE_SIZE; renderIllegalResults(); });
+  document.getElementById("sellLoadMoreBtn").addEventListener("click", () => { igState.sellVisible += ROUTE_PAGE_SIZE; renderIllegalResults(); });
+
+  // Tab 2: Systems Form Controls
+  bindAutocomplete("refSystem", "refSuggestions", (val) => { sysState.refSystem = val; });
+  document.getElementById("presetCriminalBtn").addEventListener("click", () => applySysDefaultPreset());
+  document.getElementById("resetBtn").addEventListener("click", () => resetSysFilters());
+  document.getElementById("maxRadiusRange").addEventListener("input", (e) => setSysRadius(e.target.value));
+  document.getElementById("maxRadiusInput").addEventListener("input", (e) => setSysRadius(e.target.value));
+
   document.getElementById("togglePlanetary").addEventListener("click", () => {
-    filters.includePlanetary = !filters.includePlanetary;
-    renderStaticText();
-    renderStationConditions();
-    runAndRenderResults();
+    sysState.includePlanetary = !sysState.includePlanetary;
+    renderSysForm();
   });
+  document.getElementById("maxDataAge").addEventListener("change", (e) => { sysState.maxDataAge = e.target.value; });
+  document.getElementById("popMin").addEventListener("change", (e) => { sysState.popMin = Number(e.target.value) || 0; });
+  document.getElementById("popMax").addEventListener("change", (e) => { sysState.popMax = Number(e.target.value) || 0; });
+  document.getElementById("sortBy").addEventListener("change", (e) => { sysState.sortBy = e.target.value; renderSystemResults(); });
 
-  document.getElementById("maxDataAge").addEventListener("change", (e) => {
-    filters.maxDataAge = e.target.value;
-    runAndRenderResults();
-  });
-
-  // Population & Sort
-  document.getElementById("popMin").addEventListener("change", (e) => {
-    filters.popMin = Number(e.target.value) || 0;
-    runAndRenderResults();
-  });
-  document.getElementById("popMax").addEventListener("change", (e) => {
-    filters.popMax = Number(e.target.value) || 0;
-    runAndRenderResults();
-  });
-  document.getElementById("sortBy").addEventListener("change", (e) => {
-    filters.sortBy = e.target.value;
-    runAndRenderResults();
-  });
-
-  // Collapsible Additional Options
   document.getElementById("additionalBtn").addEventListener("click", () => {
-    document.getElementById("additionalOptions").classList.toggle("open");
-    renderStaticText();
+    const open = document.getElementById("additionalOptions").classList.toggle("open");
+    document.getElementById("additionalBtn").textContent = open ? "HIDE ADDITIONAL OPTIONS ▴" : "VIEW ADDITIONAL OPTIONS ▾";
   });
 
-  // System mode buttons
-  document.getElementById("sysGovIs").addEventListener("click", () => { filters.system.govMode = "is"; renderSystemFilters(); runAndRenderResults(); });
-  document.getElementById("sysGovNot").addEventListener("click", () => { filters.system.govMode = "not"; renderSystemFilters(); runAndRenderResults(); });
-  document.getElementById("sysStateAll").addEventListener("click", () => { filters.system.stateMode = "all"; renderSystemFilters(); runAndRenderResults(); });
-  document.getElementById("sysStateAny").addEventListener("click", () => { filters.system.stateMode = "any"; renderSystemFilters(); runAndRenderResults(); });
-  document.getElementById("sysStateNone").addEventListener("click", () => { filters.system.stateMode = "none"; renderSystemFilters(); runAndRenderResults(); });
+  document.getElementById("sysGovIs").addEventListener("click", () => { sysState.system.govMode = "is"; renderSysForm(); });
+  document.getElementById("sysGovNot").addEventListener("click", () => { sysState.system.govMode = "not"; renderSysForm(); });
+  document.getElementById("sysStateAll").addEventListener("click", () => { sysState.system.stateMode = "all"; renderSysForm(); });
+  document.getElementById("sysStateAny").addEventListener("click", () => { sysState.system.stateMode = "any"; renderSysForm(); });
+  document.getElementById("sysStateNone").addEventListener("click", () => { sysState.system.stateMode = "none"; renderSysForm(); });
 
-  // Clear buttons for system filter groups
   document.querySelectorAll("[data-sys-clear]").forEach(btn => {
     btn.addEventListener("click", () => {
-      const key = btn.getAttribute("data-sys-clear");
-      filters.system[key].clear();
-      renderSystemFilters();
-      runAndRenderResults();
+      sysState.system[btn.getAttribute("data-sys-clear")].clear();
+      renderSysForm();
     });
   });
 
-  // Delegated clicks for station conditions
   const scContainer = document.getElementById("stationConditionsContainer");
   scContainer.addEventListener("click", (e) => {
     const el = e.target.closest("[data-action]");
     if (!el) return;
     const action = el.getAttribute("data-action");
     const idx = Number(el.getAttribute("data-idx"));
-    const cond = filters.stationConditions[idx];
+    const cond = sysState.stationConditions[idx];
     if (!cond) return;
 
-    if (action === "condMode") {
-      cond.mode = el.getAttribute("data-val");
-    } else if (action === "condField") {
-      cond[el.getAttribute("data-field")] = el.getAttribute("data-val");
-    } else if (action === "condToggle") {
+    if (action === "condMode") cond.mode = el.getAttribute("data-val");
+    else if (action === "condField") cond[el.getAttribute("data-field")] = el.getAttribute("data-val");
+    else if (action === "condToggle") {
       const key = el.getAttribute("data-key");
       const id = Number(el.getAttribute("data-id"));
       cond[key].has(id) ? cond[key].delete(id) : cond[key].add(id);
-    } else if (action === "condClear") {
-      cond[el.getAttribute("data-key")].clear();
-    } else if (action === "condStarports") {
-      cond.typeIds = findStarportTypeIds();
-    } else {
-      return;
-    }
-    renderStationConditions();
-    runAndRenderResults();
+    } else if (action === "condClear") cond[el.getAttribute("data-key")].clear();
+    else if (action === "condStarports") cond.typeIds = findStarportTypeIds();
+    else return;
+
+    renderSysForm();
   });
 
   scContainer.addEventListener("change", (e) => {
@@ -833,49 +1175,36 @@ function bindEvents() {
     if (!el) return;
     const action = el.getAttribute("data-action");
     const idx = Number(el.getAttribute("data-idx"));
-    const cond = filters.stationConditions[idx];
+    const cond = sysState.stationConditions[idx];
     if (!cond) return;
-
-    if (action === "condSelect") {
-      cond[el.getAttribute("data-field")] = Number(el.value) || 0;
-    } else if (action === "condBm") {
-      cond.blackMarketOnly = el.value === "1";
-    }
-    runAndRenderResults();
+    if (action === "condSelect") cond[el.getAttribute("data-field")] = Number(el.value) || 0;
+    else if (action === "condBm") cond.blackMarketOnly = el.value === "1";
   });
 
-  // Delegated clicks for system chip filters
   document.getElementById("systemPropsPanel").addEventListener("click", (e) => {
     const el = e.target.closest("[data-action='sysToggle']");
     if (!el) return;
     const key = el.getAttribute("data-key");
     const id = Number(el.getAttribute("data-id"));
-    filters.system[key].has(id) ? filters.system[key].delete(id) : filters.system[key].add(id);
-    renderSystemFilters();
-    runAndRenderResults();
+    sysState.system[key].has(id) ? sysState.system[key].delete(id) : sysState.system[key].add(id);
+    renderSysForm();
   });
 
-  // Search button & Load more
-  document.getElementById("searchBtn").addEventListener("click", () => runAndRenderResults(true));
-  document.getElementById("loadMoreBtn").addEventListener("click", () => {
-    visibleLimit += PAGE_SIZE;
-    renderResultsList();
-  });
+  document.getElementById("searchBtn").addEventListener("click", executeSystemSearch);
+  document.getElementById("sysEditBtn").addEventListener("click", backToSystemForm);
+  document.getElementById("loadMoreBtn").addEventListener("click", () => { sysState.visibleLimit += PAGE_SIZE; renderSystemResults(); });
 
-  // Copy system name in results
-  document.getElementById("resultsList").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-action='copySys']");
+  // Global copy system name handler
+  document.body.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-copy-sys]");
     if (!btn) return;
-    const name = btn.getAttribute("data-name");
+    const name = btn.getAttribute("data-copy-sys");
     if (navigator.clipboard) navigator.clipboard.writeText(name).catch(() => {});
-    showToast(t("toastCopied").replace("{name}", name));
+    showToast(`Copied "${name}" (paste in Galaxy Map)`);
   });
 }
 
-// ====== Init ======
 document.addEventListener("DOMContentLoaded", () => {
-  document.documentElement.lang = lang;
   bindEvents();
-  renderStaticText();
   loadDataset();
 });

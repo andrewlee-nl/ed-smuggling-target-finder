@@ -7,6 +7,9 @@ venv/
 # Generated full daily dataset (built automatically by GitHub Actions)
 site/data/index.json
 site/data/index.json.tmp
+site/data/goods_summary.json
+site/data/goods_summary.json.tmp
+site/data/supply/
 
 # OS / Editor
 .DS_Store
