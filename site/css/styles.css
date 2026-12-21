@@ -780,6 +780,16 @@ tbody td { padding: 8px 8px; font-size: 12.5px; vertical-align: middle; }
   font-size: 12px;
   min-width: 0;
 }
+.metric-row.metric-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+}
+.metric-row.metric-stack .metric-v {
+  font-size: 11px;
+  white-space: normal;
+  word-break: break-word;
+}
 .metric-row + .metric-row {
   padding-top: 6px;
   border-top: 1px solid #222b38;

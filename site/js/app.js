@@ -657,7 +657,7 @@ function renderIllegalResults() {
               <span class="metric-k">Buy from Ref</span>
               <span class="metric-v">${b ? `${b.dist.toFixed(1)} ly` : "—"}</span>
             </div>
-            <div class="metric-row">
+            <div class="metric-row metric-stack">
               <span class="metric-k">Updated (B / S)</span>
               <span class="metric-v">${buyAgo ? `<span class="${buyAgo.cls}" title="Buy: ${escapeHtml(buyAgo.utc)}">${escapeHtml(buyAgo.rel)}</span>` : "—"} / <span class="${stAgo.cls}" title="Sell: ${escapeHtml(stAgo.utc)}">${escapeHtml(stAgo.rel)}</span></span>
             </div>
