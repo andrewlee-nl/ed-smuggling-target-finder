@@ -1,11 +1,12 @@
 // Law & Disorder Black Market Spawn Rules, Prohibition Matrix, and Settings Persistence
 
-export const SETTINGS_STORAGE_KEY = "ed_stf_settings_v2";
+export const SETTINGS_STORAGE_KEY = "ed_stf_settings_v3";
 
 export const DEFAULT_SETTINGS = {
   lowMult: 1.3,
   medMult: 1.7,
   highMult: 2.1,
+  delaineEnabled: false,
   delainePct: 30,
   previewTier: "high", // 'low' | 'med' | 'high'
   previewDelaine: false,
@@ -23,7 +24,8 @@ export function loadSettings() {
         lowMult: clampNum(parsed.lowMult, 0.1, 10, DEFAULT_SETTINGS.lowMult),
         medMult: clampNum(parsed.medMult, 0.1, 10, DEFAULT_SETTINGS.medMult),
         highMult: clampNum(parsed.highMult, 0.1, 10, DEFAULT_SETTINGS.highMult),
-        delainePct: clampNum(parsed.delainePct, 0, 200, DEFAULT_SETTINGS.delainePct)
+        delaineEnabled: Boolean(parsed.delaineEnabled),
+        delainePct: clampNum(parsed.delainePct, 0, 100, DEFAULT_SETTINGS.delainePct)
       };
     }
   } catch (_) {}
@@ -43,8 +45,9 @@ export function clampNum(val, min, max, fallback) {
 
 export const BM_SUPPRESS_POWERS = new Set([
   "A. Lavigny-Duval",
-  "Yuri Grom",
-  "Pranav Antal"
+  "Jerome Archer",
+  "Pranav Antal",
+  "Yuri Grom"
 ]);
 
 export const PLANETARY_TYPE_NAMES = new Set([
@@ -179,9 +182,14 @@ export function getMultForTier(tierKey, settings) {
   return settings.lowMult;
 }
 
-export function calcEstBmPrice(avgSell, tierKey, isDelaine, settings) {
+export function getEffectiveDelainePct(settings) {
+  return settings.delaineEnabled ? (settings.delainePct || 0) : 0;
+}
+
+export function calcEstBmPrice(avgSell, tierKey, applyDelaine, settings) {
   const base = (avgSell || 0) * getMultForTier(tierKey, settings);
-  return Math.round(isDelaine ? base * (1 + (settings.delainePct || 0) / 100) : base);
+  const pct = applyDelaine ? getEffectiveDelainePct(settings) : 0;
+  return Math.round(pct > 0 ? base * (1 + pct / 100) : base);
 }
 
 /**

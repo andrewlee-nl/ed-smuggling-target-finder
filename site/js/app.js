@@ -9,6 +9,7 @@ import {
   COMMODITY_RULES,
   isCriminalGovName,
   getMultForTier,
+  getEffectiveDelainePct,
   calcEstBmPrice
 } from "./rules.js";
 import {
@@ -46,6 +47,8 @@ const igState = {
   sellState: "any",
   category: "All",
   selectedSymbol: "ImperialSlaves",
+  sortCol: "estProfit",
+  sortDir: "desc",
   buySort: "distance",
   sellSort: "profit",
   lastBuys: [],
@@ -309,16 +312,41 @@ function setIgRadius(val) {
   document.getElementById("igRadiusLabel").textContent = `${n.toLocaleString()} ly`;
 }
 
+function toggleGoodsSort(col) {
+  if (igState.sortCol === col) {
+    igState.sortDir = igState.sortDir === "desc" ? "asc" : "desc";
+  } else {
+    igState.sortCol = col;
+    igState.sortDir = (col === "name" || col === "category" || col === "minBuy") ? "asc" : "desc";
+  }
+  renderIgForm();
+}
+
 function renderIgForm() {
   const tierLabel = settings.previewTier === "high" ? "High" : settings.previewTier === "med" ? "Med" : "Low";
   const tierMult = getMultForTier(settings.previewTier, settings);
+  const effDelaine = getEffectiveDelainePct(settings);
+  const applyPreviewDelaine = settings.delaineEnabled && settings.previewDelaine;
 
   document.getElementById("multSummaryText").innerHTML =
-    `BM Multipliers: <strong>Low ${settings.lowMult}×</strong> · <strong>Med ${settings.medMult}×</strong> · <strong>High ${settings.highMult}×</strong> · Delaine <strong>+${settings.delainePct}%</strong>` +
-    (settings.hideSuppressedPP ? ` · <span style="color:var(--warning)">Hiding PP-suppressed zones</span>` : "");
+    `Black Market Multipliers: <strong>Low ${settings.lowMult}×</strong> · <strong>Med ${settings.medMult}×</strong> · <strong>High ${settings.highMult}×</strong> · Delaine Bonus: <strong>${effDelaine > 0 ? `+${effDelaine}%` : "OFF (0%)"}</strong>` +
+    (settings.hideSuppressedPP ? ` · <span style="color:var(--warning)">Hiding Powerplay-suppressed zones</span>` : "");
 
   document.getElementById("estBmColHead").textContent =
-    `Est. BM (${tierLabel} ${tierMult}×${settings.previewDelaine ? `+${settings.delainePct}%` : ""})`;
+    `Est. Black Market (${tierLabel} ${tierMult}×${applyPreviewDelaine && effDelaine > 0 ? `+${effDelaine}%` : ""})`;
+
+  // Update header sort indicators
+  document.querySelectorAll("thead th.sortable").forEach(th => {
+    const col = th.getAttribute("data-sort-col");
+    const icon = th.querySelector(".sort-icon");
+    if (col === igState.sortCol) {
+      th.classList.add("sort-active");
+      icon.textContent = igState.sortDir === "desc" ? "▼" : "▲";
+    } else {
+      th.classList.remove("sort-active");
+      icon.textContent = "⇅";
+    }
+  });
 
   // Security chips
   const secHints = {
@@ -337,12 +365,24 @@ function renderIgForm() {
     <button type="button" data-ig-cat="${escapeHtml(c)}" class="chip ${igState.category === c ? "active" : ""}">${escapeHtml(c)}</button>
   `).join("");
 
-  // Table rows
-  const filtered = goods.filter(g => igState.category === "All" || g.category === igState.category);
+  // Table rows with sorting
+  const rows = goods
+    .filter(g => igState.category === "All" || g.category === igState.category)
+    .map(g => {
+      const estBm = calcEstBmPrice(g.avgSell, settings.previewTier, applyPreviewDelaine, settings);
+      const estProfit = estBm - g.minBuy;
+      return { ...g, estBm, estProfit };
+    });
+
+  const dir = igState.sortDir === "asc" ? 1 : -1;
+  rows.sort((a, b) => {
+    const col = igState.sortCol;
+    if (col === "name" || col === "category") return String(a[col]).localeCompare(String(b[col])) * dir;
+    return ((a[col] || 0) - (b[col] || 0)) * dir;
+  });
+
   const tbody = document.getElementById("goodsTableBody");
-  tbody.innerHTML = filtered.map(g => {
-    const estBm = calcEstBmPrice(g.avgSell, settings.previewTier, settings.previewDelaine, settings);
-    const estProfit = estBm - g.minBuy;
+  tbody.innerHTML = rows.map(g => {
     const sel = g.symbol === igState.selectedSymbol;
     return `
       <tr data-good-row="${escapeHtml(g.symbol)}" class="${sel ? "selected" : ""}">
@@ -352,8 +392,8 @@ function renderIgForm() {
         <td class="num mono tabular-nums">${g.avgSell.toLocaleString()} Cr</td>
         <td class="num mono tabular-nums" style="color:var(--blue-soft)">${g.minBuy.toLocaleString()} Cr</td>
         <td class="num mono tabular-nums">${g.maxSell.toLocaleString()} Cr</td>
-        <td class="num mono tabular-nums" style="color:#fde68a;font-weight:700;">~${estBm.toLocaleString()} Cr</td>
-        <td class="num mono tabular-nums" style="color:${estProfit >= 0 ? "var(--success)" : "var(--danger-text)"};font-weight:700;">${estProfit >= 0 ? "+" : ""}${estProfit.toLocaleString()} Cr</td>
+        <td class="num mono tabular-nums" style="color:#fde68a;font-weight:700;">~${g.estBm.toLocaleString()} Cr</td>
+        <td class="num mono tabular-nums" style="color:${g.estProfit >= 0 ? "var(--success)" : "var(--danger-text)"};font-weight:700;">${g.estProfit >= 0 ? "+" : ""}${g.estProfit.toLocaleString()} Cr</td>
         <td class="num mono tabular-nums" style="color:var(--muted)">${(g.supplyCount || 0).toLocaleString()}</td>
       </tr>`;
   }).join("");
@@ -404,7 +444,8 @@ function renderIllegalResults() {
   if (!good) return;
 
   const nowSec = Math.floor(Date.now() / 1000);
-  const estBmPreview = calcEstBmPrice(good.avgSell, settings.previewTier, settings.previewDelaine, settings);
+  const effDelaine = getEffectiveDelainePct(settings);
+  const estBmPreview = calcEstBmPrice(good.avgSell, settings.previewTier, settings.delaineEnabled && settings.previewDelaine, settings);
   const ruleInfo = COMMODITY_RULES[good.symbol]?.summary || "";
 
   document.getElementById("igResultsSummary").innerHTML = `
@@ -412,7 +453,7 @@ function renderIllegalResults() {
     <strong style="font-size:16px;">${escapeHtml(good.name)}</strong>
     <span class="badge badge-neutral">Ref: ${escapeHtml(igState.refSystem || "(0,0,0)")} · ≤ ${igState.maxRadius.toLocaleString()} ly</span>
     <span class="badge badge-neutral">Sec: ${escapeHtml(Array.from(igState.secs).join(", "))}</span>
-    <span class="mono tabular-nums" style="font-size:12px;color:#fde68a;">Avg ${good.avgSell.toLocaleString()} · Max ${good.maxSell.toLocaleString()} · Est. BM ~${estBmPreview.toLocaleString()} Cr</span>
+    <span class="mono tabular-nums" style="font-size:12px;color:#fde68a;">Avg ${good.avgSell.toLocaleString()} · Max ${good.maxSell.toLocaleString()} · Est. Black Market ~${estBmPreview.toLocaleString()} Cr</span>
     ${ruleInfo ? `<span style="font-size:12px;color:var(--muted);">(${escapeHtml(ruleInfo)})</span>` : ""}`;
 
   // Sort & render BUY list
@@ -499,8 +540,8 @@ function renderIllegalResults() {
               </button>
               <span class="badge badge-blue mono tabular-nums">${s.dist.toFixed(1)} ly</span>
               <span class="badge badge-neutral">${escapeHtml(s.secName)} Sec (${getMultForTier(s.tierKey, settings)}×)</span>
-              ${s.isDelaine ? `<span class="badge badge-green">Delaine +${settings.delainePct}%</span>` : ""}
-              ${s.ppSuppressed ? `<span class="badge badge-criminal" title="Powerplay Fortified/Stronghold may suppress Black Market">PP BM Risk</span>` : ""}
+              ${s.isDelaine && effDelaine > 0 ? `<span class="badge badge-green">Delaine +${effDelaine}%</span>` : ""}
+              ${s.ppSuppressed ? `<span class="badge badge-criminal" title="Powerplay Fortified/Stronghold closes Black Market">Powerplay Black Market Closed</span>` : ""}
               <a href="${inaraUrl}" target="_blank" rel="noopener noreferrer" class="ext-link">INARA ↗</a>
               <a href="${spanshUrl}" target="_blank" rel="noopener noreferrer" class="ext-link">Spansh ↗</a>
             </div>
@@ -514,10 +555,10 @@ function renderIllegalResults() {
               <strong style="color:var(--text)">${escapeHtml(s.stName)}</strong>
               <span class="badge badge-neutral">${escapeHtml(s.stType)}</span>
               <span class="badge badge-blue mono">${padLabel(s.padCode)}</span>
-              <span class="badge badge-bm">BM Rule Match</span>
-              ${s.eddnBm ? `<span class="badge badge-neutral" title="Also observed in EDDN station services">EDDN BM ✓</span>` : ""}
-              ${s.eddnProhib ? `<span class="badge badge-neutral" title="Also listed in EDDN prohibitedCommodities">EDDN Prohib ✓</span>` : ""}
-              <span class="badge ${s.isDelaine ? "badge-green" : "badge-neutral"}" title="System Powerplay Faction (${escapeHtml(s.powerState)})">${escapeHtml(s.power)}</span>
+              <span class="badge badge-bm">Black Market Rule Match</span>
+              ${s.eddnBm ? `<span class="badge badge-neutral" title="Also observed in EDDN station services">EDDN Black Market ✓</span>` : ""}
+              ${s.eddnProhib ? `<span class="badge badge-neutral" title="Also listed in EDDN prohibitedCommodities">EDDN Prohibited ✓</span>` : ""}
+              <span class="badge ${s.isDelaine && effDelaine > 0 ? "badge-green" : "badge-neutral"}" title="System Powerplay Faction (${escapeHtml(s.powerState)})">${escapeHtml(s.power)}</span>
               <span class="badge badge-neutral">${escapeHtml(s.ownerGov)}</span>
               ${s.ownerStates.map(st => `<span class="badge badge-blue">${escapeHtml(st)}</span>`).join("")}
             </div>
@@ -830,7 +871,7 @@ function renderSystemResults() {
             <strong style="color:var(--text)">${escapeHtml(st[0])}</strong>
             <span class="badge badge-neutral">${escapeHtml(stType)}</span>
             <span class="badge badge-blue mono">${padLabel(st[2])}</span>
-            ${st[8] === 1 ? `<span class="badge badge-bm mono" title="Black Market">BM</span>` : ""}
+            ${st[8] === 1 ? `<span class="badge badge-bm" title="Black Market">Black Market</span>` : ""}
           </div>
           <span class="mono tabular-nums" style="color:var(--muted)">${st[3].toLocaleString()} ls</span>
         </div>
@@ -959,14 +1000,27 @@ function renderSystemResults() {
 // ============================================================
 // SETTINGS MODAL
 // ============================================================
+function syncDelaineModalInputs() {
+  const on = document.getElementById("setDelaineEnabled").checked;
+  const pctInput = document.getElementById("setDelainePct");
+  const prevCb = document.getElementById("setPreviewDelaine");
+  const prevWrap = document.getElementById("previewDelaineWrap");
+  pctInput.disabled = !on;
+  pctInput.style.opacity = on ? "1" : "0.45";
+  prevCb.disabled = !on;
+  prevWrap.style.opacity = on ? "1" : "0.45";
+}
+
 function openSettings() {
   document.getElementById("setLowMult").value = settings.lowMult;
   document.getElementById("setMedMult").value = settings.medMult;
   document.getElementById("setHighMult").value = settings.highMult;
+  document.getElementById("setDelaineEnabled").checked = settings.delaineEnabled;
   document.getElementById("setDelainePct").value = settings.delainePct;
   document.getElementById("setHideSuppressed").checked = settings.hideSuppressedPP;
   document.getElementById("setPreviewDelaine").checked = settings.previewDelaine;
   pickPreviewTier(settings.previewTier);
+  syncDelaineModalInputs();
   document.getElementById("settingsModal").classList.add("open");
 }
 
@@ -986,7 +1040,8 @@ function applySavedSettings() {
     lowMult: clampNum(document.getElementById("setLowMult").value, 0.1, 10, DEFAULT_SETTINGS.lowMult),
     medMult: clampNum(document.getElementById("setMedMult").value, 0.1, 10, DEFAULT_SETTINGS.medMult),
     highMult: clampNum(document.getElementById("setHighMult").value, 0.1, 10, DEFAULT_SETTINGS.highMult),
-    delainePct: clampNum(document.getElementById("setDelainePct").value, 0, 200, DEFAULT_SETTINGS.delainePct),
+    delaineEnabled: document.getElementById("setDelaineEnabled").checked,
+    delainePct: clampNum(document.getElementById("setDelainePct").value, 0, 100, DEFAULT_SETTINGS.delainePct),
     previewTier: draftPreviewTier,
     hideSuppressedPP: document.getElementById("setHideSuppressed").checked,
     previewDelaine: document.getElementById("setPreviewDelaine").checked
@@ -1063,9 +1118,15 @@ function bindEvents() {
   document.getElementById("settingsModal").addEventListener("click", (e) => {
     if (e.target.id === "settingsModal") closeSettings();
   });
+  document.getElementById("setDelaineEnabled").addEventListener("change", syncDelaineModalInputs);
   document.getElementById("setPreviewTierGroup").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-tier]");
     if (btn) pickPreviewTier(btn.getAttribute("data-tier"));
+  });
+
+  // Sortable Illegal Goods table headers
+  document.querySelectorAll("thead th.sortable").forEach(th => {
+    th.addEventListener("click", () => toggleGoodsSort(th.getAttribute("data-sort-col")));
   });
 
   // Tab 1: Illegal Goods Form Controls

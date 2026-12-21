@@ -104,7 +104,7 @@
               <!-- Target Sell Security -->
               <div class="field prop-cell">
                 <div class="field-label-row">
-                  <span class="field-label">Target Sell Security (Law &amp; Disorder BM Rules)</span>
+                  <span class="field-label">Target Sell Security (Law &amp; Disorder Black Market Rules)</span>
                   <span style="font-size:12px;color:var(--muted);">Rule-based</span>
                 </div>
                 <div id="igSecChips" class="chip-list"></div>
@@ -173,14 +173,14 @@
                 <thead>
                   <tr>
                     <th style="width:28px;"></th>
-                    <th>Commodity</th>
-                    <th>Category</th>
-                    <th class="num">Galactic Avg</th>
-                    <th class="num">Min Buy</th>
-                    <th class="num">Max Market Sell</th>
-                    <th class="num" id="estBmColHead">Est. BM Price</th>
-                    <th class="num">Est. Profit / t</th>
-                    <th class="num">Supply Ports</th>
+                    <th class="sortable" data-sort-col="name">Commodity<span class="sort-icon">⇅</span></th>
+                    <th class="sortable" data-sort-col="category">Category<span class="sort-icon">⇅</span></th>
+                    <th class="num sortable" data-sort-col="avgSell">Galactic Avg<span class="sort-icon">⇅</span></th>
+                    <th class="num sortable" data-sort-col="minBuy">Min Buy<span class="sort-icon">⇅</span></th>
+                    <th class="num sortable" data-sort-col="maxSell">Max Market Sell<span class="sort-icon">⇅</span></th>
+                    <th class="num sortable" data-sort-col="estBm"><span id="estBmColHead">Est. Black Market</span><span class="sort-icon">⇅</span></th>
+                    <th class="num sortable sort-active" data-sort-col="estProfit">Est. Profit / t<span class="sort-icon">▼</span></th>
+                    <th class="num sortable" data-sort-col="supplyCount">Supply Ports<span class="sort-icon">⇅</span></th>
                   </tr>
                 </thead>
                 <tbody id="goodsTableBody"></tbody>
@@ -483,10 +483,18 @@
         </div>
 
         <div class="modal-section">
+          <div class="field-label">Archon Delaine Powerplay Bonus (Pledged &amp; Ranked Only)</div>
+          <label class="modal-toggle-row">
+            <span>
+              <strong style="color:var(--text)">Apply Archon Delaine Black Market Bonus</strong><br />
+              <span style="color:var(--muted)">Disabled by default. Enable only if pledged to Archon Delaine (Powerplay 2.0 rank perk, up to +30%).</span>
+            </span>
+            <input id="setDelaineEnabled" type="checkbox" style="width:16px;height:16px;accent-color:var(--blue);" />
+          </label>
           <div class="grid-2">
             <div class="field">
-              <label class="field-label soft" for="setDelainePct">Archon Delaine BM Bonus (%)</label>
-              <input id="setDelainePct" type="number" step="1" min="0" max="200" class="input-text mono tabular-nums" />
+              <label class="field-label soft" for="setDelainePct">My Delaine Rank Bonus (%)</label>
+              <input id="setDelainePct" type="number" step="1" min="0" max="100" class="input-text mono tabular-nums" />
             </div>
             <div class="field">
               <label class="field-label soft">Catalog Table Preview Tier</label>
@@ -503,15 +511,15 @@
           <div class="field-label">Law &amp; Disorder Rule Options</div>
           <label class="modal-toggle-row">
             <span>
-              <strong style="color:var(--text)">Hide BM-suppressing Powerplay zones</strong><br />
-              <span style="color:var(--muted)">Filter out ALD / Yuri Grom / Pranav Antal Fortified &amp; Stronghold systems (otherwise shown with PP BM Risk badge)</span>
+              <strong style="color:var(--text)">Hide Black Market-suppressing Powerplay zones</strong><br />
+              <span style="color:var(--muted)">Filter out A. Lavigny-Duval / Jerome Archer / Pranav Antal / Yuri Grom Fortified &amp; Stronghold systems (otherwise shown with a warning badge)</span>
             </span>
             <input id="setHideSuppressed" type="checkbox" style="width:16px;height:16px;accent-color:var(--blue);" />
           </label>
-          <label class="modal-toggle-row">
+          <label id="previewDelaineWrap" class="modal-toggle-row">
             <span>
-              <strong style="color:var(--text)">Apply Archon Delaine bonus in Catalog Table preview</strong><br />
-              <span style="color:var(--muted)">Sell result cards always apply the bonus automatically if the system is Archon Delaine space</span>
+              <strong style="color:var(--text)">Include Delaine bonus in Catalog Table preview</strong><br />
+              <span style="color:var(--muted)">When enabled, also applies your Delaine bonus % to Est. Black Market column in the catalog table</span>
             </span>
             <input id="setPreviewDelaine" type="checkbox" style="width:16px;height:16px;accent-color:var(--blue);" />
           </label>

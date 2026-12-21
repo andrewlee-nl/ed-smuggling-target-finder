@@ -10,10 +10,10 @@ An *Elite Dangerous* smuggling and Black Market target search tool powered by da
 
 ### 1. Illegal Goods Tab (Default)
 - **Live Illegal Goods Catalog**: Displays 18 tradeable illegal/prohibited commodities with Galactic Average Sell Price, Minimum Supply Buy Price, Maximum Market Sell Price, and Estimated Black Market Price / Profit per ton.
-- **Customizable Black Market Multipliers (`⚙` Settings)**: Adjust Low / Medium / High Security multipliers, Archon Delaine Black Market bonus (`+30%`), table preview tier, and Powerplay Black Market suppression filtering. Settings persist automatically in your browser (`localStorage`).
+- **Customizable Black Market Multipliers (`⚙` Settings)**: Adjust Low / Medium / High Security multipliers, optional Archon Delaine pledged rank bonus (disabled by default), table preview tier, and Powerplay Black Market suppression filtering. Settings persist automatically in your browser (`localStorage`).
 - **On-Demand Buy & Sell Route Search**:
   - **Where to Buy (Supply)**: Finds stations with active stock (`supply > 0`) near your current star system (up to `1,000 ly`), sortable by distance, lowest buy price, or highest supply.
-  - **Where to Sell (Black Market · Rule-Based)**: Evaluates **Law & Disorder** Black Market spawning rules directly (independent of stale pre-update EDDN flags) and flags Powerplay suppression zones (`A. Lavigny-Duval`, `Yuri Grom`, `Pranav Antal` Fortified/Stronghold) as well as `Archon Delaine` bonus systems.
+  - **Where to Sell (Black Market · Rule-Based)**: Evaluates **Law & Disorder** Black Market spawning rules directly (independent of stale pre-update EDDN flags) and flags Powerplay Black Market-closing zones (`A. Lavigny-Duval`, `Jerome Archer`, `Pranav Antal`, `Yuri Grom` Fortified/Stronghold).
 
 ### 2. Black Market (Cross-Station) Tab
 - **2-Slot Cross-Station Conditions (`AND`)**: Search star systems that simultaneously satisfy multiple distinct station ownership conditions (e.g., Condition #1: Criminal-owned dockable port + Condition #2: Non-Criminal Planetary Port/Outpost in `Boom` / `Investment` / `Public Holiday` in a `High Security` system).
