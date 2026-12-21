@@ -12,6 +12,9 @@ site/data/goods_summary.json.tmp
 site/data/meta.json
 site/data/supply/
 
+# Local Korean documentation (kept on local PC only)
+docs/
+
 # OS / Editor
 .DS_Store
 Thumbs.db
