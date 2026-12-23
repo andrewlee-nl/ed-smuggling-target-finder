@@ -35,7 +35,7 @@
       <!-- Unified 2-Tab Bar -->
       <div class="tab-bar">
         <div class="tab-group">
-          <button id="tabIllegalBtn" type="button" class="tab-btn active">BLACK MARKET TRADE ROUTE</button>
+          <button id="tabIllegalBtn" type="button" class="tab-btn active">SMUGGLING ROUTE</button>
           <button id="tabSystemsBtn" type="button" class="tab-btn">BLACK MARKET STATION</button>
         </div>
         <div class="dump-meta">
@@ -110,9 +110,9 @@
                 <div id="igSecChips" class="chip-list"></div>
               </div>
 
-              <!-- Min Pad / Max Arrival / Sell State -->
+              <!-- Min Pad / Cargo Capacity / Max Arrival / Sell State -->
               <div class="prop-cell">
-                <div class="mini-grid-3">
+                <div class="mini-grid-2x2">
                   <div class="field">
                     <label for="igMinPad" class="field-label soft">Min. Landing Pad</label>
                     <select id="igMinPad" class="input-select compact">
@@ -120,6 +120,13 @@
                       <option value="2">Medium+</option>
                       <option value="3">Large</option>
                     </select>
+                  </div>
+                  <div class="field">
+                    <label for="igCargoCap" class="field-label soft">Cargo Capacity</label>
+                    <div class="cargo-input-wrap">
+                      <input id="igCargoCap" type="number" min="1" max="2000" value="256" class="input-text mono tabular-nums" />
+                      <span class="mono" style="font-size:12px;color:var(--muted);">t</span>
+                    </div>
                   </div>
                   <div class="field">
                     <label for="igMaxLs" class="field-label soft">Max Arrival Dist.</label>
@@ -153,7 +160,7 @@
           <!-- Prominent SEARCH Button (above SELECT AN ILLEGAL COMMODITY) -->
           <div style="padding:2px 0;">
             <button id="igSearchBtn" type="button" class="btn-search-cta">
-              <span>SEARCH BLACK MARKET TRADE ROUTE</span>
+              <span>SEARCH SMUGGLING ROUTE</span>
               <span id="igSearchCtaPill" class="cta-pill">Imperial Slaves</span>
             </button>
           </div>
@@ -193,27 +200,18 @@
       <!-- ILLEGAL RESULTS-ONLY VIEW (Sell-Target-Centric Trade Routes) -->
       <section id="illegalResultsView" style="display:none;flex-direction:column;gap:12px;">
         <div class="results-toolbar">
-          <div class="results-toolbar-left" id="igResultsSummary"></div>
-          <div class="results-toolbar-right">
-            <div style="display:flex;align-items:center;gap:6px;font-size:12px;">
-              <label style="color:var(--muted);" for="igBuyMode">Buy Pairing:</label>
-              <select id="igBuyMode" class="input-select compact" style="width:auto;">
-                <option value="nearest">Nearest to Sell Target</option>
-                <option value="cheapest">Lowest Buy Price</option>
+          <div class="results-toolbar-summary" id="igResultsSummary"></div>
+          <div class="results-toolbar-controls">
+            <div class="sort-control">
+              <label class="sort-label" for="sellSort">Sort <span class="sort-glyph">⇅</span> :</label>
+              <select id="sellSort" class="input-select compact" style="width:auto;">
+                <option value="profit">Highest Est. Profit / t</option>
+                <option value="distance">Nearest Sell Target</option>
+                <option value="hop">Shortest Route Hop</option>
+                <option value="updated">Latest Update</option>
               </select>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;font-size:12px;">
-              <label style="color:var(--muted);" for="igCargoCap">Cargo:</label>
-              <input id="igCargoCap" type="number" min="1" max="2000" value="256" class="input-text mono tabular-nums" style="width:68px;padding:4px 7px;font-size:12px;text-align:right;" />
-              <span style="color:var(--muted);">t</span>
-            </div>
-            <select id="sellSort" class="input-select compact" style="width:auto;">
-              <option value="profit">Sort: Highest Est. Profit / t</option>
-              <option value="distance">Sort: Nearest Sell Target</option>
-              <option value="hop">Sort: Shortest Route Hop</option>
-              <option value="updated">Sort: Latest Update</option>
-            </select>
-            <button id="igEditBtn" type="button" class="btn-edit-search">← Edit Conditions / Choose Another Good</button>
+            <button id="igEditBtn" type="button" class="btn-edit-search">Change Search Options</button>
           </div>
         </div>
 
@@ -410,15 +408,18 @@
       <!-- SYSTEMS RESULTS-ONLY VIEW (Hidden until SEARCH) -->
       <section id="sysResultsView" style="display:none;flex-direction:column;gap:12px;">
         <div class="results-toolbar">
-          <div class="results-toolbar-left" id="sysResultsSummary"></div>
-          <div class="results-toolbar-right">
-            <select id="sortBy" class="input-select compact" style="width:auto;">
-              <option value="distance">Sort: Distance (Nearest)</option>
-              <option value="population">Sort: Population (Highest)</option>
-              <option value="updated">Sort: System Updated (Latest)</option>
-              <option value="station_updated">Sort: Station Updated (Latest)</option>
-            </select>
-            <button id="sysEditBtn" type="button" class="btn-edit-search">← Edit Search Conditions</button>
+          <div class="results-toolbar-summary" id="sysResultsSummary"></div>
+          <div class="results-toolbar-controls">
+            <div class="sort-control">
+              <label class="sort-label" for="sortBy">Sort <span class="sort-glyph">⇅</span> :</label>
+              <select id="sortBy" class="input-select compact" style="width:auto;">
+                <option value="distance">Distance (Nearest)</option>
+                <option value="population">Population (Highest)</option>
+                <option value="updated">System Updated (Latest)</option>
+                <option value="station_updated">Station Updated (Latest)</option>
+              </select>
+            </div>
+            <button id="sysEditBtn" type="button" class="btn-edit-search">Change Search Options</button>
           </div>
         </div>
 
@@ -516,7 +517,17 @@
         </div>
 
         <div class="modal-section">
-          <div class="field-label">Law &amp; Disorder Rule Options</div>
+          <div class="field-label">Law &amp; Disorder Rule &amp; Route Options</div>
+          <div class="modal-toggle-row" style="cursor:default;">
+            <span>
+              <strong style="color:var(--text)">Default Buy Source Pairing</strong><br />
+              <span style="color:var(--muted)">Choose how supply stations are paired with each Black Market sell target</span>
+            </span>
+            <select id="setBuyPairing" class="input-select compact" style="width:auto;flex-shrink:0;">
+              <option value="nearest">Nearest to Sell Target</option>
+              <option value="cheapest">Lowest Buy Price</option>
+            </select>
+          </div>
           <label class="modal-toggle-row">
             <span>
               <strong style="color:var(--text)">Hide Black Market-suppressing Powerplay zones</strong><br />

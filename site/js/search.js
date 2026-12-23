@@ -147,29 +147,83 @@ export function searchBuyLocations(supplyData, refLookup, filters, radiusOverrid
   return out;
 }
 
-// Fast spatial-hashed pairing of best Buy sources per Sell Target
+// Integer spatial hash key (zero string allocations; handles coords up to ±80,000 ly safely)
+function cellKey(cx, cy, cz) {
+  return (cx + 8192) * 268435456 + (cy + 8192) * 16384 + (cz + 8192);
+}
+
+function insertTopNearest(topBuys, topDistSq, candidate, distSq, maxK) {
+  const len = topBuys.length;
+  if (len === maxK) {
+    const lastDistSq = topDistSq[maxK - 1];
+    if (distSq > lastDistSq) return;
+    if (distSq === lastDistSq && candidate.buyPrice >= topBuys[maxK - 1].buyPrice) return;
+  }
+  let pos = len < maxK ? len : maxK - 1;
+  while (pos > 0) {
+    const prevDistSq = topDistSq[pos - 1];
+    if (distSq < prevDistSq || (distSq === prevDistSq && candidate.buyPrice < topBuys[pos - 1].buyPrice)) {
+      topBuys[pos] = topBuys[pos - 1];
+      topDistSq[pos] = prevDistSq;
+      pos--;
+    } else {
+      break;
+    }
+  }
+  topBuys[pos] = candidate;
+  topDistSq[pos] = distSq;
+}
+
+function insertTopCheapest(topBuys, topDistSq, candidate, distSq, maxK) {
+  const len = topBuys.length;
+  if (len === maxK) {
+    const lastPrice = topBuys[maxK - 1].buyPrice;
+    if (candidate.buyPrice > lastPrice) return;
+    if (candidate.buyPrice === lastPrice && distSq >= topDistSq[maxK - 1]) return;
+  }
+  let pos = len < maxK ? len : maxK - 1;
+  while (pos > 0) {
+    const prevPrice = topBuys[pos - 1].buyPrice;
+    if (candidate.buyPrice < prevPrice || (candidate.buyPrice === prevPrice && distSq < topDistSq[pos - 1])) {
+      topBuys[pos] = topBuys[pos - 1];
+      topDistSq[pos] = topDistSq[pos - 1];
+      pos--;
+    } else {
+      break;
+    }
+  }
+  topBuys[pos] = candidate;
+  topDistSq[pos] = distSq;
+}
+
+// Ultra-fast zero-allocation spatial-hashed Top-K pairing of Buy sources per Sell Target
 export function pairSellCentricRoutes(sellTargets, buyPool, good, buyMode = "nearest", settings, maxAltBuys = 6) {
   const pool = buyPool || [];
-  const cellSize = 50;
-  let grid = null;
+  const fineSize = 20;
+  const coarseSize = 100;
+  let fineGrid = null;
+  let coarseGrid = null;
   let cheapestPool = null;
 
   if (pool.length > 0) {
     if (buyMode === "cheapest") {
       cheapestPool = [...pool]
         .sort((a, b) => a.buyPrice - b.buyPrice || a.dist - b.dist)
-        .slice(0, 150);
+        .slice(0, 80);
     } else {
-      grid = new Map();
+      fineGrid = new Map();
+      coarseGrid = new Map();
       for (let i = 0; i < pool.length; i++) {
         const b = pool[i];
-        const key = `${Math.floor(b.x / cellSize)},${Math.floor(b.y / cellSize)},${Math.floor(b.z / cellSize)}`;
-        let bucket = grid.get(key);
-        if (!bucket) {
-          bucket = [];
-          grid.set(key, bucket);
-        }
-        bucket.push(b);
+        const fk = cellKey(Math.floor(b.x / fineSize), Math.floor(b.y / fineSize), Math.floor(b.z / fineSize));
+        let fb = fineGrid.get(fk);
+        if (!fb) { fb = []; fineGrid.set(fk, fb); }
+        fb.push(b);
+
+        const ck = cellKey(Math.floor(b.x / coarseSize), Math.floor(b.y / coarseSize), Math.floor(b.z / coarseSize));
+        let cb = coarseGrid.get(ck);
+        if (!cb) { cb = []; coarseGrid.set(ck, cb); }
+        cb.push(b);
       }
     }
   }
@@ -180,55 +234,121 @@ export function pairSellCentricRoutes(sellTargets, buyPool, good, buyMode = "nea
     if (settings.hideSuppressedPP && s.ppSuppressed) continue;
 
     const estBm = calcEstBmPrice(good.avgSell, s.tierKey, s.isDelaine, settings);
-    let candidates = [];
+    const topBuys = [];
+    const topDistSq = [];
 
     if (pool.length > 0) {
+      const sx = s.x;
+      const sy = s.y;
+      const sz = s.z;
+
       if (buyMode === "cheapest") {
-        candidates = cheapestPool;
+        for (let k = 0; k < cheapestPool.length; k++) {
+          const b = cheapestPool[k];
+          const dx = b.x - sx;
+          const dy = b.y - sy;
+          const dz = b.z - sz;
+          insertTopCheapest(topBuys, topDistSq, b, dx * dx + dy * dy + dz * dz, maxAltBuys);
+        }
       } else {
-        const cx = Math.floor(s.x / cellSize);
-        const cy = Math.floor(s.y / cellSize);
-        const cz = Math.floor(s.z / cellSize);
-        for (let r = 1; r <= 2; r++) {
-          candidates = [];
+        const cx = Math.floor(sx / fineSize);
+        const cy = Math.floor(sy / fineSize);
+        const cz = Math.floor(sz / fineSize);
+
+        // Expand shell by shell from r=0 (exact 20 ly cell) up to r=4 (~80-100 ly)
+        // Stop immediately as soon as maxAltBuys are guaranteed closer than any outer shell
+        let exactFound = false;
+        for (let r = 0; r <= 4; r++) {
           for (let dx = -r; dx <= r; dx++) {
+            const absDx = dx < 0 ? -dx : dx;
             for (let dy = -r; dy <= r; dy++) {
+              const absDy = dy < 0 ? -dy : dy;
               for (let dz = -r; dz <= r; dz++) {
-                const bucket = grid.get(`${cx + dx},${cy + dy},${cz + dz}`);
-                if (bucket) {
-                  for (let k = 0; k < bucket.length; k++) candidates.push(bucket[k]);
+                if (r > 0 && absDx < r && absDy < r && (dz < 0 ? -dz : dz) < r) continue;
+                const bucket = fineGrid.get(cellKey(cx + dx, cy + dy, cz + dz));
+                if (!bucket) continue;
+                for (let k = 0; k < bucket.length; k++) {
+                  const b = bucket[k];
+                  const ddx = b.x - sx;
+                  const ddy = b.y - sy;
+                  const ddz = b.z - sz;
+                  insertTopNearest(topBuys, topDistSq, b, ddx * ddx + ddy * ddy + ddz * ddz, maxAltBuys);
                 }
               }
             }
           }
-          if (candidates.length >= maxAltBuys) break;
+
+          if (topBuys.length === maxAltBuys) {
+            const minFace = Math.min(
+              sx - (cx - r) * fineSize,
+              (cx + r + 1) * fineSize - sx,
+              sy - (cy - r) * fineSize,
+              (cy + r + 1) * fineSize - sy,
+              sz - (cz - r) * fineSize,
+              (cz + r + 1) * fineSize - sz
+            );
+            if (minFace > 0 && topDistSq[maxAltBuys - 1] <= minFace * minFace) {
+              exactFound = true;
+              break;
+            }
+          }
         }
-        if (candidates.length < maxAltBuys) candidates = pool;
+
+        // Coarse grid fallback for sparse commodities or fringe systems
+        if (!exactFound && topBuys.length < maxAltBuys) {
+          const seen = new Set(topBuys.map(b => b.buyKey));
+          const gx = Math.floor(sx / coarseSize);
+          const gy = Math.floor(sy / coarseSize);
+          const gz = Math.floor(sz / coarseSize);
+          for (let r = 0; r <= 3; r++) {
+            for (let dx = -r; dx <= r; dx++) {
+              const absDx = dx < 0 ? -dx : dx;
+              for (let dy = -r; dy <= r; dy++) {
+                const absDy = dy < 0 ? -dy : dy;
+                for (let dz = -r; dz <= r; dz++) {
+                  if (r > 0 && absDx < r && absDy < r && (dz < 0 ? -dz : dz) < r) continue;
+                  const bucket = coarseGrid.get(cellKey(gx + dx, gy + dy, gz + dz));
+                  if (!bucket) continue;
+                  for (let k = 0; k < bucket.length; k++) {
+                    const b = bucket[k];
+                    if (seen.has(b.buyKey)) continue;
+                    seen.add(b.buyKey);
+                    const ddx = b.x - sx;
+                    const ddy = b.y - sy;
+                    const ddz = b.z - sz;
+                    insertTopNearest(topBuys, topDistSq, b, ddx * ddx + ddy * ddy + ddz * ddz, maxAltBuys);
+                  }
+                }
+              }
+            }
+            if (topBuys.length === maxAltBuys) break;
+          }
+
+          // Final safety fallback if pool is tiny and very far away
+          if (topBuys.length === 0) {
+            const step = pool.length > 2000 ? Math.ceil(pool.length / 2000) : 1;
+            for (let k = 0; k < pool.length; k += step) {
+              const b = pool[k];
+              const ddx = b.x - sx;
+              const ddy = b.y - sy;
+              const ddz = b.z - sz;
+              insertTopNearest(topBuys, topDistSq, b, ddx * ddx + ddy * ddy + ddz * ddz, maxAltBuys);
+            }
+          }
+        }
       }
     }
 
-    const rankedBuys = candidates.map(b => {
-      const dx = b.x - s.x;
-      const dy = b.y - s.y;
-      const dz = b.z - s.z;
-      return {
-        ...b,
-        hopDist: Math.sqrt(dx * dx + dy * dy + dz * dz)
-      };
-    });
-
-    if (buyMode === "cheapest") {
-      rankedBuys.sort((a, b) => a.buyPrice - b.buyPrice || a.hopDist - b.hopDist);
-    } else {
-      rankedBuys.sort((a, b) => a.hopDist - b.hopDist || a.buyPrice - b.buyPrice);
+    const rankedBuys = new Array(topBuys.length);
+    for (let k = 0; k < topBuys.length; k++) {
+      rankedBuys[k] = { ...topBuys[k], hopDist: Math.sqrt(topDistSq[k]) };
     }
 
-    const topBuys = rankedBuys.slice(0, maxAltBuys);
     out.push({
       ...s,
       sellKey: `${good.symbol}|${s.id64 || s.sysName}|${s.stName}`,
       estBm,
-      rankedBuys: topBuys
+      rankedBuys
     });
   }
 

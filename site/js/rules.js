@@ -10,7 +10,9 @@ export const DEFAULT_SETTINGS = {
   delainePct: 30,
   previewTier: "high", // 'low' | 'med' | 'high'
   previewDelaine: false,
-  hideSuppressedPP: false
+  hideSuppressedPP: false,
+  buyPairing: "nearest", // 'nearest' | 'cheapest'
+  cargoCap: 256
 };
 
 export function loadSettings() {
@@ -25,7 +27,9 @@ export function loadSettings() {
         medMult: clampNum(parsed.medMult, 0.1, 10, DEFAULT_SETTINGS.medMult),
         highMult: clampNum(parsed.highMult, 0.1, 10, DEFAULT_SETTINGS.highMult),
         delaineEnabled: Boolean(parsed.delaineEnabled),
-        delainePct: clampNum(parsed.delainePct, 0, 100, DEFAULT_SETTINGS.delainePct)
+        delainePct: clampNum(parsed.delainePct, 0, 100, DEFAULT_SETTINGS.delainePct),
+        buyPairing: parsed.buyPairing === "cheapest" ? "cheapest" : "nearest",
+        cargoCap: Math.round(clampNum(parsed.cargoCap, 1, 2000, DEFAULT_SETTINGS.cargoCap))
       };
     }
   } catch (_) {}

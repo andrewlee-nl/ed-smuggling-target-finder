@@ -8,7 +8,7 @@ An *Elite Dangerous* smuggling and Black Market target search tool powered by da
 
 ## Features
 
-### 1. Black Market Trade Route Tab (Default)
+### 1. Smuggling Route Tab (Default)
 - **Live Illegal Goods Catalog**: Displays 18 tradeable illegal/prohibited commodities with sortable columns for Galactic Average Sell Price, Minimum Supply Buy Price, Maximum Market Sell Price, Estimated Black Market Price, Estimated Profit per ton, and Supply Port counts.
 - **Customizable Black Market Multipliers (`⚙` Settings)**: Adjust Low / Medium / High Security multipliers, optional Archon Delaine pledged rank bonus (disabled by default), table preview tier, and Powerplay Black Market suppression filtering. Settings persist automatically in your browser (`localStorage`).
 - **Sell-Target-Centric Trade Route Cards**:

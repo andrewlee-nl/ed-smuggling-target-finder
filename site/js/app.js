@@ -50,11 +50,11 @@ const igState = {
   selectedSymbol: "ImperialSlaves",
   sortCol: "estProfit",
   sortDir: "desc",
-  buyMode: "nearest",
-  cargoCap: 256,
   sellSort: "profit",
   lastBuys: [],
   lastSells: [],
+  cachedRoutes: [],
+  isSearching: false,
   selectedBuyOverride: {},
   openDrawers: new Set(),
   sellVisible: ROUTE_PAGE_SIZE
@@ -331,8 +331,11 @@ function renderIgForm() {
   const effDelaine = getEffectiveDelainePct(settings);
   const applyPreviewDelaine = settings.delaineEnabled && settings.previewDelaine;
 
+  const buyPairingLabel = settings.buyPairing === "cheapest" ? "Lowest Buy Price" : "Nearest Buy";
+  document.getElementById("igCargoCap").value = String(settings.cargoCap);
+
   document.getElementById("multSummaryText").innerHTML =
-    `Black Market Multipliers: <strong>Low ${settings.lowMult}×</strong> · <strong>Med ${settings.medMult}×</strong> · <strong>High ${settings.highMult}×</strong> · Delaine Bonus: <strong>${effDelaine > 0 ? `+${effDelaine}%` : "OFF (0%)"}</strong>` +
+    `Black Market Multipliers: <strong>Low ${settings.lowMult}×</strong> · <strong>Med ${settings.medMult}×</strong> · <strong>High ${settings.highMult}×</strong> · Delaine Bonus: <strong>${effDelaine > 0 ? `+${effDelaine}%` : "OFF (0%)"}</strong> · Buy Pairing: <strong>${buyPairingLabel}</strong>` +
     (settings.hideSuppressedPP ? ` · <span style="color:var(--warning)">Hiding Powerplay-suppressed zones</span>` : "");
 
   document.getElementById("estBmColHead").textContent =
@@ -405,11 +408,27 @@ function renderIgForm() {
   document.getElementById("igSearchCtaPill").textContent = cur ? cur.name : "-";
 }
 
+function nextPaintFrame() {
+  return new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+}
+
+function rebuildPairedRoutes(good) {
+  igState.cachedRoutes = pairSellCentricRoutes(
+    igState.lastSells,
+    igState.lastBuys,
+    good,
+    settings.buyPairing || "nearest",
+    settings,
+    6
+  );
+}
+
 async function executeIllegalSearch() {
-  if (!dataset || !goodsSummary?.goods?.length) return;
+  if (!dataset || !goodsSummary?.goods?.length || igState.isSearching) return;
   const good = goodsSummary.goods.find(g => g.symbol === igState.selectedSymbol) || goodsSummary.goods[0];
   if (!good) return;
 
+  igState.isSearching = true;
   igState.viewMode = "results";
   igState.sellVisible = ROUTE_PAGE_SIZE;
   igState.selectedBuyOverride = {};
@@ -422,24 +441,32 @@ async function executeIllegalSearch() {
   document.getElementById("sellLoadMoreBtn").style.display = "none";
   window.scrollTo({ top: 0, behavior: "smooth" });
 
-  // Run rule-based Black Market sell search
-  const { results: sellResults, refFound } = searchBlackMarketSellTargets(dataset, refLookup, good, igState, settings);
-  igState.lastSells = sellResults;
+  try {
+    // Yield one paint frame so the loading state renders immediately even on cached re-searches
+    await nextPaintFrame();
 
-  const warn = document.getElementById("igRefWarn");
-  warn.style.display = refFound || !igState.refSystem.trim() ? "none" : "block";
-  warn.textContent = "Reference system not found; calculating distance from (0, 0, 0).";
+    // Run rule-based Black Market sell search
+    const { results: sellResults, refFound } = searchBlackMarketSellTargets(dataset, refLookup, good, igState, settings);
+    igState.lastSells = sellResults;
 
-  // Fetch on-demand commodity supply file and build candidate buy pool (expanded +150 ly so edge sell targets find nearby buys)
-  const supplyData = await fetchSupplyForCommodity(good.symbol);
-  document.getElementById("igSupplyLoading").style.display = "none";
-  let buyPool = searchBuyLocations(supplyData, refLookup, igState, Math.min(1150, igState.maxRadius + 150));
-  if (buyPool.length === 0) {
-    buyPool = searchBuyLocations(supplyData, refLookup, igState, 999999);
+    const warn = document.getElementById("igRefWarn");
+    warn.style.display = refFound || !igState.refSystem.trim() ? "none" : "block";
+    warn.textContent = "Reference system not found; calculating distance from (0, 0, 0).";
+
+    // Fetch on-demand commodity supply file and build candidate buy pool (expanded +150 ly so edge sell targets find nearby buys)
+    const supplyData = await fetchSupplyForCommodity(good.symbol);
+    let buyPool = searchBuyLocations(supplyData, refLookup, igState, Math.min(1150, igState.maxRadius + 150));
+    if (buyPool.length === 0) {
+      buyPool = searchBuyLocations(supplyData, refLookup, igState, 999999);
+    }
+    igState.lastBuys = buyPool;
+
+    rebuildPairedRoutes(good);
+    renderIllegalResults();
+  } finally {
+    document.getElementById("igSupplyLoading").style.display = "none";
+    igState.isSearching = false;
   }
-  igState.lastBuys = buyPool;
-
-  renderIllegalResults();
 }
 
 function backToIllegalForm() {
@@ -457,10 +484,10 @@ function renderIllegalResults() {
   const effDelaine = getEffectiveDelainePct(settings);
   const estBmPreview = calcEstBmPrice(good.avgSell, settings.previewTier, settings.delaineEnabled && settings.previewDelaine, settings);
   const ruleInfo = COMMODITY_RULES[good.symbol]?.summary || "";
-  const cargoCap = Math.max(1, Math.min(2000, Number(igState.cargoCap) || 256));
+  const cargoCap = Math.round(clampNum(settings.cargoCap, 1, 2000, DEFAULT_SETTINGS.cargoCap));
 
-  // Pair Sell Targets with best Buy Sources
-  const paired = pairSellCentricRoutes(igState.lastSells, igState.lastBuys, good, igState.buyMode, settings, 6).map(r => {
+  // Derive active buy & profit directly from cached paired routes (zero re-pairing on sort/drawer/load-more)
+  const paired = igState.cachedRoutes.map(r => {
     const overrideKey = igState.selectedBuyOverride[r.sellKey];
     const chosenBuy = (overrideKey && r.rankedBuys.find(b => b.buyKey === overrideKey)) || r.rankedBuys[0] || null;
     const buyPrice = chosenBuy ? chosenBuy.buyPrice : good.minBuy;
@@ -483,6 +510,7 @@ function renderIllegalResults() {
     <span class="badge badge-neutral mono tabular-nums">${paired.length.toLocaleString()} Sell Targets</span>
     <span class="badge badge-neutral">Ref: ${escapeHtml(igState.refSystem || "(0,0,0)")} · ≤ ${igState.maxRadius.toLocaleString()} ly</span>
     <span class="badge badge-neutral">Sec: ${escapeHtml(Array.from(igState.secs).join(", "))}</span>
+    <span class="badge badge-neutral mono tabular-nums">Cargo: ${cargoCap.toLocaleString()} t</span>
     <span class="mono tabular-nums" style="font-size:12px;color:#d6c394;">Avg ${good.avgSell.toLocaleString()} · Max ${good.maxSell.toLocaleString()} · Est. Black Market ~${estBmPreview.toLocaleString()} Cr</span>
     ${ruleInfo ? `<span style="font-size:12px;color:var(--muted);">(${escapeHtml(ruleInfo)})</span>` : ""}`;
 
@@ -493,7 +521,7 @@ function renderIllegalResults() {
     listEl.innerHTML = `
       <div class="empty-state">
         <div style="font-size:14px;font-weight:700;margin-bottom:4px;">No rule-eligible Black Market sell targets match current filters</div>
-        <div style="font-size:12px;color:var(--muted);">Click "← Edit Conditions / Choose Another Good" to expand radius or adjust filters.</div>
+        <div style="font-size:12px;color:var(--muted);">Click "Change Search Options" to expand radius or adjust filters.</div>
       </div>`;
     sellMoreBtn.style.display = "none";
     return;
@@ -956,7 +984,7 @@ function renderSystemResults() {
     listEl.innerHTML = `
       <div class="empty-state">
         <div style="font-size:14px;font-weight:700;margin-bottom:4px;">No star systems match your criteria</div>
-        <div style="font-size:12px;color:var(--muted);">Click "← Edit Search Conditions" to expand radius or relax filters.</div>
+        <div style="font-size:12px;color:var(--muted);">Click "Change Search Options" to expand radius or relax filters.</div>
       </div>`;
     loadMoreBtn.style.display = "none";
     return;
@@ -1129,6 +1157,7 @@ function openSettings() {
   document.getElementById("setDelainePct").value = settings.delainePct;
   document.getElementById("setHideSuppressed").checked = settings.hideSuppressedPP;
   document.getElementById("setPreviewDelaine").checked = settings.previewDelaine;
+  document.getElementById("setBuyPairing").value = settings.buyPairing || "nearest";
   pickPreviewTier(settings.previewTier);
   syncDelaineModalInputs();
   document.getElementById("settingsModal").classList.add("open");
@@ -1146,7 +1175,9 @@ function pickPreviewTier(tier) {
 }
 
 function applySavedSettings() {
+  const prevPairing = settings.buyPairing;
   settings = {
+    ...settings,
     lowMult: clampNum(document.getElementById("setLowMult").value, 0.1, 10, DEFAULT_SETTINGS.lowMult),
     medMult: clampNum(document.getElementById("setMedMult").value, 0.1, 10, DEFAULT_SETTINGS.medMult),
     highMult: clampNum(document.getElementById("setHighMult").value, 0.1, 10, DEFAULT_SETTINGS.highMult),
@@ -1154,12 +1185,20 @@ function applySavedSettings() {
     delainePct: clampNum(document.getElementById("setDelainePct").value, 0, 100, DEFAULT_SETTINGS.delainePct),
     previewTier: draftPreviewTier,
     hideSuppressedPP: document.getElementById("setHideSuppressed").checked,
-    previewDelaine: document.getElementById("setPreviewDelaine").checked
+    previewDelaine: document.getElementById("setPreviewDelaine").checked,
+    buyPairing: document.getElementById("setBuyPairing").value === "cheapest" ? "cheapest" : "nearest"
   };
   saveSettings(settings);
   closeSettings();
   renderIgForm();
-  if (igState.viewMode === "results") renderIllegalResults();
+  if (igState.viewMode === "results") {
+    const good = (goodsSummary?.goods || []).find(g => g.symbol === igState.selectedSymbol);
+    if (good) {
+      if (prevPairing !== settings.buyPairing) igState.selectedBuyOverride = {};
+      rebuildPairedRoutes(good);
+    }
+    renderIllegalResults();
+  }
   showToast("Settings saved & Black Market prices updated");
 }
 
@@ -1168,7 +1207,14 @@ function resetSettingsToDefaults() {
   saveSettings(settings);
   openSettings();
   renderIgForm();
-  if (igState.viewMode === "results") renderIllegalResults();
+  if (igState.viewMode === "results") {
+    const good = (goodsSummary?.goods || []).find(g => g.symbol === igState.selectedSymbol);
+    if (good) {
+      igState.selectedBuyOverride = {};
+      rebuildPairedRoutes(good);
+    }
+    renderIllegalResults();
+  }
   showToast("Reset to default multipliers");
 }
 
@@ -1244,6 +1290,10 @@ function bindEvents() {
   document.getElementById("igRadiusRange").addEventListener("input", (e) => setIgRadius(e.target.value));
   document.getElementById("igRadiusInput").addEventListener("input", (e) => setIgRadius(e.target.value));
   document.getElementById("igMinPad").addEventListener("change", (e) => { igState.minPadCode = Number(e.target.value) || 0; });
+  document.getElementById("igCargoCap").addEventListener("input", (e) => {
+    settings.cargoCap = Math.round(clampNum(e.target.value, 1, 2000, DEFAULT_SETTINGS.cargoCap));
+    saveSettings(settings);
+  });
   document.getElementById("igMaxLs").addEventListener("change", (e) => { igState.maxDistLs = Number(e.target.value) || 0; });
   document.getElementById("igSellState").addEventListener("change", (e) => { igState.sellState = e.target.value; });
 
@@ -1280,15 +1330,6 @@ function bindEvents() {
 
   document.getElementById("igSearchBtn").addEventListener("click", executeIllegalSearch);
   document.getElementById("igEditBtn").addEventListener("click", backToIllegalForm);
-  document.getElementById("igBuyMode").addEventListener("change", (e) => {
-    igState.buyMode = e.target.value;
-    igState.selectedBuyOverride = {};
-    renderIllegalResults();
-  });
-  document.getElementById("igCargoCap").addEventListener("input", (e) => {
-    igState.cargoCap = Math.max(1, Math.min(2000, Number(e.target.value) || 256));
-    renderIllegalResults();
-  });
   document.getElementById("sellSort").addEventListener("change", (e) => { igState.sellSort = e.target.value; renderIllegalResults(); });
   document.getElementById("sellLoadMoreBtn").addEventListener("click", () => { igState.sellVisible += ROUTE_PAGE_SIZE; renderIllegalResults(); });
 
