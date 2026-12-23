@@ -133,6 +133,14 @@ function padLabel(code) {
   return "?";
 }
 
+function renderStationTypeSub(typeName) {
+  const planetary = PLANETARY_TYPE_NAMES.has(typeName) || /planetary|planet/i.test(typeName || "");
+  const icon = planetary
+    ? `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12.5a6 6 0 0 1 12 0"/><path d="M1.5 12.5h13"/><path d="M8 3v3.5"/><circle cx="8" cy="2.3" r="0.9" fill="currentColor" stroke="none"/></svg>`
+    : `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><polygon points="8,1.6 13.5,4.8 13.5,11.2 8,14.4 2.5,11.2 2.5,4.8"/><circle cx="8" cy="8" r="2"/></svg>`;
+  return `<span class="station-type-sub ${planetary ? "is-planetary" : ""}" title="${planetary ? "Planetary surface facility" : "Orbital starport / outpost"}">${icon}<span>${escapeHtml(typeName)}</span></span>`;
+}
+
 function findDictIdsByNames(dictKey, names) {
   const wanted = new Set(names.map(n => n.toLowerCase()));
   const out = new Set();
@@ -543,23 +551,26 @@ function renderIllegalResults() {
       <article class="smuggle-card">
         <!-- LEFT MAIN: Sell-Centric Header + BUY -> SELL Flow -->
         <div class="smuggle-main">
-          <!-- Sell Target Hero Header -->
+          <!-- Sell Target Hero Header (Consistent 2-Row Layout) -->
           <div class="smuggle-top">
-            <div class="station-tags">
-              <span class="target-kicker">Smuggling Target</span>
-              <button type="button" data-copy-sys="${escapeHtml(r.sysName)}" class="sys-name-btn" title="Copy Sell System">
-                <span>${escapeHtml(r.sysName)}</span><span style="font-size:11px;color:var(--muted);font-weight:400;">❐</span>
-              </button>
-              <span class="badge badge-neutral">${escapeHtml(r.secName)} Sec (${getMultForTier(r.tierKey, settings)}×)</span>
-              ${r.isDelaine && effDelaine > 0 ? `<span class="badge badge-green">Delaine +${effDelaine}%</span>` : ""}
-              ${r.ppSuppressed ? `<span class="badge badge-criminal" title="Powerplay Fortified/Stronghold closes Black Market">Powerplay Black Market Closed</span>` : ""}
+            <div class="smuggle-top-title">
+              <div class="station-tags">
+                <span class="target-kicker">Smuggling Target</span>
+                <button type="button" data-copy-sys="${escapeHtml(r.sysName)}" class="sys-name-btn" title="Copy Sell System">
+                  <span>${escapeHtml(r.sysName)}</span><span style="font-size:11px;color:var(--muted);font-weight:400;">❐</span>
+                </button>
+              </div>
+              <div class="station-tags">
+                <a href="${inaraSell}" target="_blank" rel="noopener noreferrer" class="ext-link">INARA ↗</a>
+                <a href="${spanshSell}" target="_blank" rel="noopener noreferrer" class="ext-link">Spansh ↗</a>
+              </div>
             </div>
-            <div class="station-tags">
+            <div class="smuggle-top-tags">
               <span class="badge badge-bm">Black Market Rule Match</span>
               ${r.eddnBm ? `<span class="badge badge-neutral" title="Also observed in EDDN station services">EDDN Black Market ✓</span>` : ""}
               ${r.eddnProhib ? `<span class="badge badge-neutral" title="Also listed in EDDN prohibitedCommodities">EDDN Prohibited ✓</span>` : ""}
-              <a href="${inaraSell}" target="_blank" rel="noopener noreferrer" class="ext-link">INARA ↗</a>
-              <a href="${spanshSell}" target="_blank" rel="noopener noreferrer" class="ext-link">Spansh ↗</a>
+              ${r.isDelaine && effDelaine > 0 ? `<span class="badge badge-green">Delaine +${effDelaine}%</span>` : ""}
+              ${r.ppSuppressed ? `<span class="badge badge-criminal" title="Powerplay Fortified/Stronghold closes Black Market">Powerplay Black Market Closed</span>` : ""}
             </div>
           </div>
 
@@ -581,10 +592,13 @@ function renderIllegalResults() {
                 </div>
               </div>
               ${b ? `
-                <div class="station-tags">
+                <div class="station-title-row">
                   <span class="leg-station-name">${escapeHtml(b.stName)}</span>
-                  <span class="badge badge-neutral">${escapeHtml(b.stType)}</span>
-                  <span class="badge badge-blue mono">${padLabel(b.padCode)}</span>
+                  <span class="badge badge-blue mono" style="font-size:11px;padding:1px 6px;">${padLabel(b.padCode)}</span>
+                  <span class="station-dot-sep">·</span>
+                  ${renderStationTypeSub(b.stType)}
+                </div>
+                <div class="sell-meta-tags">
                   <span class="badge ${isCriminalGovName(b.ownerGov) ? "badge-criminal" : "badge-neutral"}">${escapeHtml(b.ownerGov)}</span>
                 </div>
                 <div class="leg-kv-grid mono tabular-nums">
@@ -618,12 +632,14 @@ function renderIllegalResults() {
                   <button type="button" data-copy-sys="${escapeHtml(r.sysName)}" class="leg-sys-btn" title="Copy Sell System">${escapeHtml(r.sysName)}<span class="leg-sys-copy">❐</span></button>
                 </div>
               </div>
-              <div class="station-tags">
+              <div class="station-title-row">
                 <span class="leg-station-name">${escapeHtml(r.stName)}</span>
-                <span class="badge badge-neutral">${escapeHtml(r.stType)}</span>
-                <span class="badge badge-blue mono">${padLabel(r.padCode)}</span>
+                <span class="badge badge-blue mono" style="font-size:11px;padding:1px 6px;">${padLabel(r.padCode)}</span>
+                <span class="station-dot-sep">·</span>
+                ${renderStationTypeSub(r.stType)}
               </div>
-              <div class="station-tags">
+              <div class="sell-meta-tags">
+                <span class="badge badge-sec">${escapeHtml(r.secName)} Security (${getMultForTier(r.tierKey, settings)}×)</span>
                 <span class="badge ${r.isDelaine && effDelaine > 0 ? "badge-green" : "badge-neutral"}" title="System Powerplay Faction (${escapeHtml(r.powerState)})">${escapeHtml(r.power)}</span>
                 <span class="badge badge-neutral">${escapeHtml(r.ownerGov)}</span>
                 ${r.ownerStates.map(st => `<span class="badge badge-blue">${escapeHtml(st)}</span>`).join("")}
@@ -652,8 +668,8 @@ function renderIllegalResults() {
                   <div class="alt-buy-row ${isSel ? "is-selected" : ""}">
                     <div class="station-tags">
                       <strong>${escapeHtml(ab.sysName)}</strong> · <span>${escapeHtml(ab.stName)}</span>
-                      <span class="badge badge-neutral">${escapeHtml(ab.stType)}</span>
-                      <span class="badge badge-blue mono">${padLabel(ab.padCode)}</span>
+                      <span class="badge badge-blue mono" style="font-size:11px;padding:1px 6px;">${padLabel(ab.padCode)}</span>
+                      ${renderStationTypeSub(ab.stType)}
                       <span class="badge ${isCriminalGovName(ab.ownerGov) ? "badge-criminal" : "badge-neutral"}">${escapeHtml(ab.ownerGov)}</span>
                     </div>
                     <div class="station-tags mono tabular-nums">
@@ -1005,10 +1021,11 @@ function renderSystemResults() {
     return `
       <div class="station-item">
         <div class="station-row">
-          <div class="station-tags">
+          <div class="station-title-row">
             <strong style="color:var(--text)">${escapeHtml(st[0])}</strong>
-            <span class="badge badge-neutral">${escapeHtml(stType)}</span>
-            <span class="badge badge-blue mono">${padLabel(st[2])}</span>
+            <span class="badge badge-blue mono" style="font-size:11px;padding:1px 6px;">${padLabel(st[2])}</span>
+            <span class="station-dot-sep">·</span>
+            ${renderStationTypeSub(stType)}
             ${st[8] === 1 ? `<span class="badge badge-bm" title="Black Market">Black Market</span>` : ""}
           </div>
           <span class="mono tabular-nums" style="color:var(--muted)">${st[3].toLocaleString()} ls</span>
