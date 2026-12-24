@@ -535,6 +535,17 @@ tbody td { padding: 8px 8px; font-size: 12.5px; vertical-align: middle; }
   padding-top: 9px;
   border-top: 1px solid #26303f;
 }
+.toolbar-left-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.toolbar-divider {
+  width: 1px;
+  height: 18px;
+  background: #2e3a4c;
+}
 .sort-control {
   display: inline-flex;
   align-items: center;
@@ -554,6 +565,48 @@ tbody td { padding: 8px 8px; font-size: 12.5px; vertical-align: middle; }
   color: var(--blue-text);
   font-size: 12px;
 }
+
+/* Pagination Bar */
+.pagination-bar {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+.pagination-info {
+  color: var(--muted);
+}
+.pagination-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.page-btn {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--sub);
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.12s, background-color 0.12s, color 0.12s;
+}
+.page-btn:hover:not(:disabled) { border-color: var(--blue); color: #fff; background: var(--blue-tint); }
+.page-btn.active { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 700; }
+.page-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.page-ellipsis { padding: 0 5px; color: var(--muted); user-select: none; }
 
 .btn-edit-search {
   margin-left: auto;

@@ -12,14 +12,18 @@ export const DEFAULT_SETTINGS = {
   previewDelaine: false,
   hideSuppressedPP: false,
   buyPairing: "nearest", // 'nearest' | 'cheapest'
-  cargoCap: 256
+  cargoCap: 256,
+  pageSize: 10
 };
+
+const VALID_PAGE_SIZES = new Set([10, 50, 100]);
 
 export function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
+      const parsedPageSize = Number(parsed.pageSize);
       return {
         ...DEFAULT_SETTINGS,
         ...parsed,
@@ -29,7 +33,8 @@ export function loadSettings() {
         delaineEnabled: Boolean(parsed.delaineEnabled),
         delainePct: clampNum(parsed.delainePct, 0, 100, DEFAULT_SETTINGS.delainePct),
         buyPairing: parsed.buyPairing === "cheapest" ? "cheapest" : "nearest",
-        cargoCap: Math.round(clampNum(parsed.cargoCap, 1, 2000, DEFAULT_SETTINGS.cargoCap))
+        cargoCap: Math.round(clampNum(parsed.cargoCap, 1, 2000, DEFAULT_SETTINGS.cargoCap)),
+        pageSize: VALID_PAGE_SIZES.has(parsedPageSize) ? parsedPageSize : DEFAULT_SETTINGS.pageSize
       };
     }
   } catch (_) {}

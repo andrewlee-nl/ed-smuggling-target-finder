@@ -202,14 +202,25 @@
         <div class="results-toolbar">
           <div class="results-toolbar-summary" id="igResultsSummary"></div>
           <div class="results-toolbar-controls">
-            <div class="sort-control">
-              <label class="sort-label" for="sellSort">Sort <span class="sort-glyph">⇅</span> :</label>
-              <select id="sellSort" class="input-select compact" style="width:auto;">
-                <option value="profit">Highest Est. Profit / t</option>
-                <option value="distance">Nearest Sell Target</option>
-                <option value="hop">Shortest Route Hop</option>
-                <option value="updated">Latest Update</option>
-              </select>
+            <div class="toolbar-left-controls">
+              <div class="sort-control">
+                <label class="sort-label" for="sellSort">Sort <span class="sort-glyph">⇅</span> :</label>
+                <select id="sellSort" class="input-select compact" style="width:auto;">
+                  <option value="profit">Highest Est. Profit / t</option>
+                  <option value="distance">Nearest Sell Target</option>
+                  <option value="hop">Shortest Route Hop</option>
+                  <option value="updated">Latest Update</option>
+                </select>
+              </div>
+              <span class="toolbar-divider" aria-hidden="true"></span>
+              <div class="sort-control">
+                <label class="sort-label" for="igPageSize">Results per page :</label>
+                <select id="igPageSize" class="input-select compact mono tabular-nums" style="width:auto;">
+                  <option value="10">10</option>
+                  <option value="50">50</option>
+                  <option value="100">100</option>
+                </select>
+              </div>
             </div>
             <button id="igEditBtn" type="button" class="btn-edit-search">Change Search Options</button>
           </div>
@@ -221,7 +232,7 @@
         </div>
 
         <div id="sellCentricRouteList" style="display:flex;flex-direction:column;gap:18px;"></div>
-        <button id="sellLoadMoreBtn" type="button" class="btn-load-more" style="display:none;"></button>
+        <div id="igPaginationBar" class="pagination-bar"></div>
       </section>
     </main>
 
@@ -289,7 +300,7 @@
           <!-- Prominent SEARCH Button (above STATION OWNER PROPERTIES) -->
           <div style="padding:2px 0;">
             <button id="searchBtn" type="button" class="btn-search-cta">
-              <span>SEARCH BLACK MARKET TARGETS</span>
+              <span>SEARCH BLACK MARKETS</span>
             </button>
           </div>
 
@@ -410,21 +421,32 @@
         <div class="results-toolbar">
           <div class="results-toolbar-summary" id="sysResultsSummary"></div>
           <div class="results-toolbar-controls">
-            <div class="sort-control">
-              <label class="sort-label" for="sortBy">Sort <span class="sort-glyph">⇅</span> :</label>
-              <select id="sortBy" class="input-select compact" style="width:auto;">
-                <option value="distance">Distance (Nearest)</option>
-                <option value="population">Population (Highest)</option>
-                <option value="updated">System Updated (Latest)</option>
-                <option value="station_updated">Station Updated (Latest)</option>
-              </select>
+            <div class="toolbar-left-controls">
+              <div class="sort-control">
+                <label class="sort-label" for="sortBy">Sort <span class="sort-glyph">⇅</span> :</label>
+                <select id="sortBy" class="input-select compact" style="width:auto;">
+                  <option value="distance">Distance (Nearest)</option>
+                  <option value="population">Population (Highest)</option>
+                  <option value="updated">System Updated (Latest)</option>
+                  <option value="station_updated">Station Updated (Latest)</option>
+                </select>
+              </div>
+              <span class="toolbar-divider" aria-hidden="true"></span>
+              <div class="sort-control">
+                <label class="sort-label" for="sysPageSize">Results per page :</label>
+                <select id="sysPageSize" class="input-select compact mono tabular-nums" style="width:auto;">
+                  <option value="10">10</option>
+                  <option value="50">50</option>
+                  <option value="100">100</option>
+                </select>
+              </div>
             </div>
             <button id="sysEditBtn" type="button" class="btn-edit-search">Change Search Options</button>
           </div>
         </div>
 
         <div id="resultsList" style="display:flex;flex-direction:column;gap:16px;"></div>
-        <button id="loadMoreBtn" type="button" class="btn-load-more" style="display:none;"></button>
+        <div id="sysPaginationBar" class="pagination-bar"></div>
       </section>
     </main>
 

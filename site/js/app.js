@@ -22,8 +22,7 @@ import {
   decodeStateMask
 } from "./search.js";
 
-const PAGE_SIZE = 50;
-const ROUTE_PAGE_SIZE = 30;
+const ALLOWED_PAGE_SIZES = new Set([10, 50, 100]);
 const LANG = "en"; // KOR temporarily disabled
 
 let dataset = null;
@@ -57,7 +56,7 @@ const igState = {
   isSearching: false,
   selectedBuyOverride: {},
   openDrawers: new Set(),
-  sellVisible: ROUTE_PAGE_SIZE
+  page: 1
 };
 
 const sysState = {
@@ -107,8 +106,63 @@ const sysState = {
     stateIds: new Set()
   },
   lastResults: [],
-  visibleLimit: PAGE_SIZE
+  page: 1
 };
+
+function getPageSize() {
+  const n = Number(settings.pageSize);
+  return ALLOWED_PAGE_SIZES.has(n) ? n : DEFAULT_SETTINGS.pageSize;
+}
+
+function setSharedPageSize(val) {
+  const n = Number(val);
+  settings.pageSize = ALLOWED_PAGE_SIZES.has(n) ? n : DEFAULT_SETTINGS.pageSize;
+  saveSettings(settings);
+  const igSel = document.getElementById("igPageSize");
+  const sysSel = document.getElementById("sysPageSize");
+  if (igSel) igSel.value = String(settings.pageSize);
+  if (sysSel) sysSel.value = String(settings.pageSize);
+  igState.page = 1;
+  sysState.page = 1;
+  if (igState.viewMode === "results") renderIllegalResults();
+  if (sysState.viewMode === "results") renderSystemResults();
+}
+
+function renderPaginationBar(containerEl, total, page, pageSize) {
+  if (!containerEl) return;
+  if (total <= 0) {
+    containerEl.style.display = "none";
+    containerEl.innerHTML = "";
+    return;
+  }
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const cur = Math.max(1, Math.min(totalPages, page));
+  const startIdx = (cur - 1) * pageSize + 1;
+  const endIdx = Math.min(total, cur * pageSize);
+
+  const nums = [];
+  for (let p = 1; p <= totalPages; p++) {
+    if (p === 1 || p === totalPages || Math.abs(p - cur) <= 1) {
+      nums.push(p);
+    } else if (nums[nums.length - 1] !== "...") {
+      nums.push("...");
+    }
+  }
+
+  containerEl.style.display = "flex";
+  containerEl.innerHTML = `
+    <div class="pagination-info mono tabular-nums">
+      Showing <strong style="color:var(--text)">${startIdx.toLocaleString()}–${endIdx.toLocaleString()}</strong> of <strong style="color:var(--text)">${total.toLocaleString()}</strong> · Page ${cur.toLocaleString()} / ${totalPages.toLocaleString()}
+    </div>
+    <div class="pagination-btns mono tabular-nums">
+      <button type="button" class="page-btn" data-page="${cur - 1}" ${cur <= 1 ? "disabled" : ""}>‹ Prev</button>
+      ${nums.map(n => n === "..."
+        ? `<span class="page-ellipsis">…</span>`
+        : `<button type="button" class="page-btn ${n === cur ? "active" : ""}" data-page="${n}">${n.toLocaleString()}</button>`
+      ).join("")}
+      <button type="button" class="page-btn" data-page="${cur + 1}" ${cur >= totalPages ? "disabled" : ""}>Next ›</button>
+    </div>`;
+}
 
 // ====== Helpers ======
 function escapeHtml(str) {
@@ -438,7 +492,7 @@ async function executeIllegalSearch() {
 
   igState.isSearching = true;
   igState.viewMode = "results";
-  igState.sellVisible = ROUTE_PAGE_SIZE;
+  igState.page = 1;
   igState.selectedBuyOverride = {};
   igState.openDrawers.clear();
 
@@ -446,7 +500,7 @@ async function executeIllegalSearch() {
   document.getElementById("illegalResultsView").style.display = "flex";
   document.getElementById("igSupplyLoading").style.display = "flex";
   document.getElementById("sellCentricRouteList").innerHTML = "";
-  document.getElementById("sellLoadMoreBtn").style.display = "none";
+  document.getElementById("igPaginationBar").style.display = "none";
   window.scrollTo({ top: 0, behavior: "smooth" });
 
   try {
@@ -523,7 +577,9 @@ function renderIllegalResults() {
     ${ruleInfo ? `<span style="font-size:12px;color:var(--muted);">(${escapeHtml(ruleInfo)})</span>` : ""}`;
 
   const listEl = document.getElementById("sellCentricRouteList");
-  const sellMoreBtn = document.getElementById("sellLoadMoreBtn");
+  const pagEl = document.getElementById("igPaginationBar");
+  const pageSize = getPageSize();
+  document.getElementById("igPageSize").value = String(pageSize);
 
   if (paired.length === 0) {
     listEl.innerHTML = `
@@ -531,11 +587,15 @@ function renderIllegalResults() {
         <div style="font-size:14px;font-weight:700;margin-bottom:4px;">No rule-eligible Black Market sell targets match current filters</div>
         <div style="font-size:12px;color:var(--muted);">Click "Change Search Options" to expand radius or adjust filters.</div>
       </div>`;
-    sellMoreBtn.style.display = "none";
+    pagEl.style.display = "none";
     return;
   }
 
-  const slice = paired.slice(0, igState.sellVisible);
+  const totalPages = Math.max(1, Math.ceil(paired.length / pageSize));
+  if (igState.page > totalPages) igState.page = totalPages;
+  if (igState.page < 1) igState.page = 1;
+  const startOffset = (igState.page - 1) * pageSize;
+  const slice = paired.slice(startOffset, startOffset + pageSize);
   listEl.innerHTML = slice.map(r => {
     const b = r.chosenBuy;
     const tripProfit = r.estProfit * cargoCap;
@@ -725,12 +785,7 @@ function renderIllegalResults() {
       </article>`;
   }).join("");
 
-  if (paired.length > igState.sellVisible) {
-    sellMoreBtn.style.display = "block";
-    sellMoreBtn.textContent = `Load more smuggling routes (${igState.sellVisible.toLocaleString()} / ${paired.length.toLocaleString()})`;
-  } else {
-    sellMoreBtn.style.display = "none";
-  }
+  renderPaginationBar(pagEl, paired.length, igState.page, pageSize);
 }
 
 // ============================================================
@@ -953,7 +1008,7 @@ function renderSysChips(containerId, items, setKey, isDanger = false) {
 function executeSystemSearch() {
   if (!dataset) return;
   sysState.viewMode = "results";
-  sysState.visibleLimit = PAGE_SIZE;
+  sysState.page = 1;
 
   const { results, refFound } = executeSearch(dataset, refLookup, sysState);
   sysState.lastResults = results;
@@ -994,7 +1049,9 @@ function renderSystemResults() {
     ${secNames.length ? `<span class="badge badge-neutral">Sec: ${escapeHtml(secNames.join(", "))}</span>` : ""}`;
 
   const listEl = document.getElementById("resultsList");
-  const loadMoreBtn = document.getElementById("loadMoreBtn");
+  const pagEl = document.getElementById("sysPaginationBar");
+  const pageSize = getPageSize();
+  document.getElementById("sysPageSize").value = String(pageSize);
 
   if (results.length === 0) {
     listEl.innerHTML = `
@@ -1002,11 +1059,15 @@ function renderSystemResults() {
         <div style="font-size:14px;font-weight:700;margin-bottom:4px;">No star systems match your criteria</div>
         <div style="font-size:12px;color:var(--muted);">Click "Change Search Options" to expand radius or relax filters.</div>
       </div>`;
-    loadMoreBtn.style.display = "none";
+    pagEl.style.display = "none";
     return;
   }
 
-  const slice = results.slice(0, sysState.visibleLimit);
+  const totalPages = Math.max(1, Math.ceil(results.length / pageSize));
+  if (sysState.page > totalPages) sysState.page = totalPages;
+  if (sysState.page < 1) sysState.page = 1;
+  const startOffset = (sysState.page - 1) * pageSize;
+  const slice = results.slice(startOffset, startOffset + pageSize);
   const cond1 = sysState.stationConditions[0];
   const cond2 = sysState.stationConditions[1];
   const bothOff = cond1.mode === "off" && cond2.mode === "off";
@@ -1144,12 +1205,7 @@ function renderSystemResults() {
       </article>`;
   }).join("");
 
-  if (results.length > sysState.visibleLimit) {
-    loadMoreBtn.style.display = "block";
-    loadMoreBtn.textContent = `Load more results (Showing ${sysState.visibleLimit.toLocaleString()} / ${results.length.toLocaleString()})`;
-  } else {
-    loadMoreBtn.style.display = "none";
-  }
+  renderPaginationBar(pagEl, results.length, sysState.page, pageSize);
 }
 
 // ============================================================
@@ -1347,8 +1403,15 @@ function bindEvents() {
 
   document.getElementById("igSearchBtn").addEventListener("click", executeIllegalSearch);
   document.getElementById("igEditBtn").addEventListener("click", backToIllegalForm);
-  document.getElementById("sellSort").addEventListener("change", (e) => { igState.sellSort = e.target.value; renderIllegalResults(); });
-  document.getElementById("sellLoadMoreBtn").addEventListener("click", () => { igState.sellVisible += ROUTE_PAGE_SIZE; renderIllegalResults(); });
+  document.getElementById("sellSort").addEventListener("change", (e) => { igState.sellSort = e.target.value; igState.page = 1; renderIllegalResults(); });
+  document.getElementById("igPageSize").addEventListener("change", (e) => setSharedPageSize(e.target.value));
+  document.getElementById("igPaginationBar").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-page]");
+    if (!btn || btn.disabled) return;
+    igState.page = Number(btn.getAttribute("data-page")) || 1;
+    renderIllegalResults();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
 
   // Switch Buy Source drawer toggle & selection
   document.getElementById("sellCentricRouteList").addEventListener("click", (e) => {
@@ -1382,7 +1445,8 @@ function bindEvents() {
   document.getElementById("maxDataAge").addEventListener("change", (e) => { sysState.maxDataAge = e.target.value; });
   document.getElementById("popMin").addEventListener("change", (e) => { sysState.popMin = Number(e.target.value) || 0; });
   document.getElementById("popMax").addEventListener("change", (e) => { sysState.popMax = Number(e.target.value) || 0; });
-  document.getElementById("sortBy").addEventListener("change", (e) => { sysState.sortBy = e.target.value; renderSystemResults(); });
+  document.getElementById("sortBy").addEventListener("change", (e) => { sysState.sortBy = e.target.value; sysState.page = 1; renderSystemResults(); });
+  document.getElementById("sysPageSize").addEventListener("change", (e) => setSharedPageSize(e.target.value));
 
   document.getElementById("additionalBtn").addEventListener("click", () => {
     const open = document.getElementById("additionalOptions").classList.toggle("open");
@@ -1446,7 +1510,13 @@ function bindEvents() {
 
   document.getElementById("searchBtn").addEventListener("click", executeSystemSearch);
   document.getElementById("sysEditBtn").addEventListener("click", backToSystemForm);
-  document.getElementById("loadMoreBtn").addEventListener("click", () => { sysState.visibleLimit += PAGE_SIZE; renderSystemResults(); });
+  document.getElementById("sysPaginationBar").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-page]");
+    if (!btn || btn.disabled) return;
+    sysState.page = Number(btn.getAttribute("data-page")) || 1;
+    renderSystemResults();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
 
   // Global copy system name handler
   document.body.addEventListener("click", (e) => {
