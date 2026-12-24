@@ -566,6 +566,52 @@ tbody td { padding: 8px 8px; font-size: 12.5px; vertical-align: middle; }
   font-size: 12px;
 }
 
+/* Compact Checkbox-Style Toggle Chip */
+.toggle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  border: 1px solid var(--border-input);
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: border-color 0.15s, background-color 0.15s, color 0.15s;
+}
+.toggle-chip:hover {
+  border-color: var(--blue-text);
+  color: #fff;
+}
+.toggle-chip-box {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1.5px solid #56657c;
+  background: #0d1016;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  line-height: 1;
+  color: transparent;
+  flex-shrink: 0;
+  transition: all 0.12s;
+}
+.toggle-chip.active {
+  background: rgba(37, 120, 181, 0.22);
+  border-color: var(--blue);
+  color: #ffffff;
+  font-weight: 700;
+}
+.toggle-chip.active .toggle-chip-box {
+  background: var(--blue);
+  border-color: var(--blue-soft);
+  color: #ffffff;
+}
+
 /* Pagination Bar */
 .pagination-bar {
   background: var(--panel);

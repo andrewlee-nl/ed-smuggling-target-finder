@@ -372,7 +372,6 @@ export function searchBlackMarketSellTargets(dataset, refLookup, good, filters, 
   const minPadCode = Number(filters.minPadCode) || 0;
   const maxDistLs = Number(filters.maxDistLs) || 0;
   const allowedSecs = filters.secs; // Set of 'High' | 'Medium' | 'Low'
-  const boomFilter = filters.sellState === "boom_set";
 
   const planetaryTypeIds = new Set();
   (dicts.stType || []).forEach((name, idx) => {
@@ -387,10 +386,10 @@ export function searchBlackMarketSellTargets(dataset, refLookup, good, filters, 
   const lockdownIdx = (dicts.state || []).findIndex(s => s === "Lockdown");
   const lockdownBit = lockdownIdx >= 0 && lockdownIdx < 31 ? (1 << lockdownIdx) : 0;
 
-  let boomSetMask = 0;
-  ["Boom", "Investment", "Public Holiday"].forEach(stName => {
+  let boomInvMask = 0;
+  ["Boom", "Investment"].forEach(stName => {
     const idx = (dicts.state || []).indexOf(stName);
-    if (idx >= 0 && idx < 31) boomSetMask |= (1 << idx);
+    if (idx >= 0 && idx < 31) boomInvMask |= (1 << idx);
   });
 
   const goodBitMask = (good.bit >= 0 && good.bit < 31) ? (1 << good.bit) : 0;
@@ -452,7 +451,7 @@ export function searchBlackMarketSellTargets(dataset, refLookup, good, filters, 
       );
       if (!ruleMatch) continue;
 
-      if (boomFilter && boomSetMask !== 0 && (st[6] & boomSetMask) === 0) continue;
+      const isBoomInv = boomInvMask !== 0 && (st[6] & boomInvMask) !== 0;
 
       const prohibitedByRule = isCommodityProhibitedByRule(good.symbol, ownerGov, allegiance, power);
       const eddnProhib = goodBitMask !== 0 && ((st[9] || 0) & goodBitMask) !== 0;
@@ -482,6 +481,7 @@ export function searchBlackMarketSellTargets(dataset, refLookup, good, filters, 
         ownerFac: dicts.fac[st[4]] || "Unknown",
         ownerGov,
         ownerStates: decodeStateMask(st[6], dicts.state),
+        isBoomInv,
         stTs: st[7],
         sysTs: s[14],
         eddnBm: st[8] === 1,

@@ -395,6 +395,7 @@ function renderIgForm() {
 
   const buyPairingLabel = settings.buyPairing === "cheapest" ? "Lowest Buy Price" : "Nearest Buy";
   document.getElementById("igCargoCap").value = String(settings.cargoCap);
+  document.getElementById("igSellState").value = igState.sellState;
 
   document.getElementById("multSummaryText").innerHTML =
     `Black Market Multipliers: <strong>Low ${settings.lowMult}×</strong> · <strong>Med ${settings.medMult}×</strong> · <strong>High ${settings.highMult}×</strong> · Delaine Bonus: <strong>${effDelaine > 0 ? `+${effDelaine}%` : "OFF (0%)"}</strong> · Buy Pairing: <strong>${buyPairingLabel}</strong>` +
@@ -548,8 +549,19 @@ function renderIllegalResults() {
   const ruleInfo = COMMODITY_RULES[good.symbol]?.summary || "";
   const cargoCap = Math.round(clampNum(settings.cargoCap, 1, 2000, DEFAULT_SETTINGS.cargoCap));
 
-  // Derive active buy & profit directly from cached paired routes (zero re-pairing on sort/drawer/load-more)
-  const paired = igState.cachedRoutes.map(r => {
+  const boomInvOnly = igState.sellState === "boom_inv";
+  const boomToggleBtn = document.getElementById("igBoomInvToggle");
+  if (boomToggleBtn) {
+    boomToggleBtn.classList.toggle("active", boomInvOnly);
+    boomToggleBtn.setAttribute("aria-pressed", String(boomInvOnly));
+  }
+
+  // Derive active buy & profit directly from cached paired routes (zero re-pairing on filter/sort/drawer/page)
+  const sourceRoutes = boomInvOnly
+    ? igState.cachedRoutes.filter(r => r.isBoomInv || (r.ownerStates || []).some(s => s === "Boom" || s === "Investment"))
+    : igState.cachedRoutes;
+
+  const paired = sourceRoutes.map(r => {
     const overrideKey = igState.selectedBuyOverride[r.sellKey];
     const chosenBuy = (overrideKey && r.rankedBuys.find(b => b.buyKey === overrideKey)) || r.rankedBuys[0] || null;
     const buyPrice = chosenBuy ? chosenBuy.buyPrice : good.minBuy;
@@ -1405,6 +1417,11 @@ function bindEvents() {
   document.getElementById("igEditBtn").addEventListener("click", backToIllegalForm);
   document.getElementById("sellSort").addEventListener("change", (e) => { igState.sellSort = e.target.value; igState.page = 1; renderIllegalResults(); });
   document.getElementById("igPageSize").addEventListener("change", (e) => setSharedPageSize(e.target.value));
+  document.getElementById("igBoomInvToggle").addEventListener("click", () => {
+    igState.sellState = igState.sellState === "boom_inv" ? "any" : "boom_inv";
+    igState.page = 1;
+    renderIllegalResults();
+  });
   document.getElementById("igPaginationBar").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-page]");
     if (!btn || btn.disabled) return;

@@ -143,7 +143,7 @@
                     <label for="igSellState" class="field-label soft">Sell State Filter</label>
                     <select id="igSellState" class="input-select compact">
                       <option value="any">Any (Excl. Lockdown)</option>
-                      <option value="boom_set">Boom / Inv. / Holiday</option>
+                      <option value="boom_inv">Boom / Investment Only</option>
                     </select>
                   </div>
                 </div>
@@ -221,6 +221,11 @@
                   <option value="100">100</option>
                 </select>
               </div>
+              <span class="toolbar-divider" aria-hidden="true"></span>
+              <button id="igBoomInvToggle" type="button" class="toggle-chip" aria-pressed="false" title="Show only Black Market sell targets whose owning faction is in Boom or Investment state">
+                <span class="toggle-chip-box" aria-hidden="true">✓</span>
+                <span>Boom / Investment Only</span>
+              </button>
             </div>
             <button id="igEditBtn" type="button" class="btn-edit-search">Change Search Options</button>
           </div>
