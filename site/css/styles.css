@@ -982,15 +982,39 @@ tbody td { padding: 8px 8px; font-size: 12.5px; vertical-align: middle; }
   font-size: 12px;
   min-width: 0;
 }
-.metric-row.metric-stack {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 3px;
+.metric-row.metric-updated {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
 }
-.metric-row.metric-stack .metric-v {
+.metric-row.metric-updated .metric-k {
+  padding-top: 1px;
+}
+.metric-updated-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
   font-size: 11px;
-  white-space: normal;
-  word-break: break-word;
+  line-height: 1.3;
+  min-width: 0;
+}
+.metric-updated-line {
+  text-align: left;
+  white-space: nowrap;
+}
+.metric-updated-buy {
+  color: var(--blue-soft);
+  font-weight: 600;
+}
+.metric-updated-sell {
+  color: #d6c394;
+  font-weight: 500;
+}
+.metric-updated-tag {
+  opacity: 0.85;
+  font-weight: 400;
 }
 .metric-row + .metric-row {
   padding-top: 6px;

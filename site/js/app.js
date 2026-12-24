@@ -677,7 +677,8 @@ function renderIllegalResults() {
                   <span class="leg-k">Buy</span><span class="leg-v" style="color:var(--blue-soft)">${escapeHtml(good.name)}</span>
                   <span class="leg-k">Buy Price</span><span class="leg-v">${b.buyPrice.toLocaleString()} Cr</span>
                   <span class="leg-k">Supply</span><span class="leg-v">${b.supply.toLocaleString()} t</span>
-                  <span class="leg-k">Station Dist.</span><span class="leg-v">${b.distLs.toLocaleString()} ls · <span class="${buyAgo.cls}" title="${escapeHtml(buyAgo.utc)} / ${escapeHtml(buyAgo.local)}">${escapeHtml(buyAgo.rel)}</span></span>
+                  <span class="leg-k">Station Dist.</span><span class="leg-v">${b.distLs.toLocaleString()} ls</span>
+                  <span class="leg-k">Updated</span><span class="leg-v" title="${escapeHtml(buyAgo.utc)} / ${escapeHtml(buyAgo.local)}">${escapeHtml(buyAgo.rel)}</span>
                 </div>
               ` : `<div style="font-size:12px;color:var(--muted);padding:8px 0;">No supply station satisfies current pad/arrival filters.</div>`}
             </div>
@@ -719,7 +720,8 @@ function renderIllegalResults() {
               <div class="leg-kv-grid mono tabular-nums">
                 <span class="leg-k">Sell</span><span class="leg-v" style="color:#d6c394;font-weight:500;">${escapeHtml(good.name)}</span>
                 <span class="leg-k">Est. Black Market</span><span class="leg-v" style="color:#d6c394;font-weight:600;">~${r.estBm.toLocaleString()} Cr</span>
-                <span class="leg-k">Station Dist.</span><span class="leg-v">${r.distLs.toLocaleString()} ls · <span class="${stAgo.cls}" title="${escapeHtml(stAgo.utc)} / ${escapeHtml(stAgo.local)}">${escapeHtml(stAgo.rel)}</span></span>
+                <span class="leg-k">Station Dist.</span><span class="leg-v">${r.distLs.toLocaleString()} ls</span>
+                <span class="leg-k">Updated</span><span class="leg-v" title="${escapeHtml(stAgo.utc)} / ${escapeHtml(stAgo.local)}">${escapeHtml(stAgo.rel)}</span>
               </div>
             </div>
           </div>
@@ -773,9 +775,12 @@ function renderIllegalResults() {
               <span class="metric-k">Buy from Ref</span>
               <span class="metric-v">${b ? `${b.dist.toFixed(1)} ly` : "—"}</span>
             </div>
-            <div class="metric-row metric-stack">
-              <span class="metric-k">Updated (B / S)</span>
-              <span class="metric-v">${buyAgo ? `<span class="${buyAgo.cls}" title="Buy: ${escapeHtml(buyAgo.utc)}">${escapeHtml(buyAgo.rel)}</span>` : "—"} / <span class="${stAgo.cls}" title="Sell: ${escapeHtml(stAgo.utc)}">${escapeHtml(stAgo.rel)}</span></span>
+            <div class="metric-row metric-updated">
+              <span class="metric-k">Updated</span>
+              <div class="metric-updated-list">
+                <span class="metric-updated-line ${buyAgo ? "metric-updated-buy" : "normal-age"}"${buyAgo ? ` title="Buy: ${escapeHtml(buyAgo.utc)}"` : ""}>${buyAgo ? escapeHtml(buyAgo.rel) : "—"} <span class="metric-updated-tag">(Buy)</span></span>
+                <span class="metric-updated-line metric-updated-sell" title="Sell: ${escapeHtml(stAgo.utc)}">${escapeHtml(stAgo.rel)} <span class="metric-updated-tag">(Sell)</span></span>
+              </div>
             </div>
           </div>
 
